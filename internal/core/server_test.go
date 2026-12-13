@@ -209,6 +209,35 @@ func TestProtocolErrorClosesConnection(t *testing.T) {
 	c.expectClosed()
 }
 
+// QUIT replies OK and closes; commands pipelined after it are not run.
+func TestQuitStopsPipeline(t *testing.T) {
+	c := dial(t, startServer(t, nil))
+	c.send(encode("ECHO", "before") + encode("QUIT") + encode("ECHO", "after"))
+	if got := c.read(); got != `"before"` {
+		t.Fatalf("got %s", got)
+	}
+	if got := c.read(); got != "+OK" {
+		t.Fatalf("got %s", got)
+	}
+	c.expectClosed()
+}
+
+// The handshake real clients send on connect.
+func TestClientHandshake(t *testing.T) {
+	c := dial(t, startServer(t, nil))
+	// go-redis v9: HELLO 3 fails, so it falls back to RESP2.
+	if got := c.do("HELLO", "3"); got != "-NOPROTO unsupported protocol version" {
+		t.Fatalf("HELLO 3 = %s", got)
+	}
+	// redis-cli 7: COMMAND DOCS for its hints.
+	if got := c.do("COMMAND", "DOCS"); got != "[]" {
+		t.Fatalf("COMMAND DOCS = %s", got)
+	}
+	if got := c.do("PING"); got != "+PONG" {
+		t.Fatalf("PING = %s", got)
+	}
+}
+
 // A client that sends and then half-closes still gets its replies.
 func TestHalfCloseStillReplies(t *testing.T) {
 	c := dial(t, startServer(t, nil))

@@ -4,5 +4,6 @@ package command
 func Builtin() *Registry {
 	r := NewRegistry()
 	registerConnection(r)
+	registerServer(r)
 	return r
 }

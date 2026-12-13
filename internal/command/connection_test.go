@@ -1,0 +1,90 @@
+package command
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/PHANQUOCTHANG/redis-golang/internal/resp"
+)
+
+// run resolves and executes one command like the executor does, and returns
+// the decoded reply.
+func run(t *testing.T, r *Registry, c *Client, args ...string) string {
+	t.Helper()
+	c.Reply.Reset(0)
+	cmd, errMsg := r.Resolve(argv(args...))
+	if cmd == nil {
+		c.Reply.Error(errMsg)
+	} else {
+		cmd.Handler(c, argv(args...))
+	}
+	v, err := resp.NewReader(strings.NewReader(string(c.Reply.Bytes()))).ReadValue()
+	if err != nil {
+		t.Fatalf("%q: bad reply %q: %v", args, c.Reply.Bytes(), err)
+	}
+	return v.String()
+}
+
+// Expected replies were captured from Redis 7.4.
+func TestConnectionCommands(t *testing.T) {
+	r := Builtin()
+	helloReply := `["server" "redis" "version" "` + RedisVersion + `" "proto" :2 "id" :7 "mode" "standalone" "role" "master" "modules" []]`
+	tests := []struct {
+		args []string
+		want string
+	}{
+		{[]string{"PING"}, "+PONG"},
+		{[]string{"PING", "hi"}, `"hi"`},
+		{[]string{"ECHO", "x"}, `"x"`},
+		{[]string{"ECHO", ""}, `""`},
+		{[]string{"ECHO"}, "-ERR wrong number of arguments for 'echo' command"},
+		{[]string{"ECHO", "x", "y"}, "-ERR wrong number of arguments for 'echo' command"},
+		{[]string{"HELLO"}, helloReply},
+		{[]string{"HELLO", "2"}, helloReply},
+		{[]string{"HELLO", "x"}, "-ERR Protocol version is not an integer or out of range"},
+		{[]string{"HELLO", "1"}, "-NOPROTO unsupported protocol version"},
+		{[]string{"HELLO", "3"}, "-NOPROTO unsupported protocol version"},
+		{[]string{"HELLO", "4"}, "-NOPROTO unsupported protocol version"},
+		{[]string{"HELLO", "2", "BOGUS"}, "-ERR Syntax error in HELLO option 'BOGUS'"},
+		{[]string{"HELLO", "2", "AUTH", "default"}, "-ERR Syntax error in HELLO option 'AUTH'"},
+		{[]string{"HELLO", "2", "SETNAME"}, "-ERR Syntax error in HELLO option 'SETNAME'"},
+		{[]string{"HELLO", "2", "AUTH", "bob", "pw"}, "-WRONGPASS invalid username-password pair or user is disabled."},
+		{[]string{"HELLO", "2", "AUTH", "default", "pw"}, helloReply},
+		{[]string{"HELLO", "2", "SETNAME", "a b"}, "-ERR Client names cannot contain spaces, newlines or special characters."},
+		{[]string{"COMMAND", "DOCS"}, "[]"},
+		{[]string{"COMMAND", "DOCS", "get"}, "[]"},
+		{[]string{"COMMAND", "COUNT"}, ":5"},
+		{[]string{"COMMAND", "COUNT", "x"}, "-ERR wrong number of arguments for 'command|count' command"},
+		{[]string{"COMMAND", "nope"}, "-ERR unknown subcommand 'nope'. Try COMMAND HELP."},
+	}
+	for _, tt := range tests {
+		c := NewClient(7)
+		if got := run(t, r, c, tt.args...); got != tt.want {
+			t.Errorf("%q\n got  %s\n want %s", tt.args, got, tt.want)
+		}
+	}
+}
+
+func TestHelloSetName(t *testing.T) {
+	r := Builtin()
+	c := NewClient(1)
+	run(t, r, c, "HELLO", "2", "AUTH", "default", "x", "SETNAME", "worker-1")
+	if c.Name != "worker-1" {
+		t.Fatalf("name = %q", c.Name)
+	}
+	// A rejected name leaves the old one in place.
+	run(t, r, c, "HELLO", "2", "SETNAME", "bad\nname")
+	if c.Name != "worker-1" {
+		t.Fatalf("name changed to %q", c.Name)
+	}
+}
+
+func TestQuit(t *testing.T) {
+	c := NewClient(1)
+	if got := run(t, Builtin(), c, "QUIT"); got != "+OK" {
+		t.Fatalf("got %s", got)
+	}
+	if !c.CloseAfterReply {
+		t.Fatal("QUIT must close the connection")
+	}
+}
