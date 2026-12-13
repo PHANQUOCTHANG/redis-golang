@@ -1,0 +1,171 @@
+// Package core wires the network layer to the command table and runs the
+// executor: the single goroutine that executes every command. All mutable
+// server state belongs to the executor, so commands are atomic and need no
+// locks, as in Redis.
+package core
+
+import (
+	"errors"
+	"log/slog"
+	"net"
+	"strconv"
+	"sync"
+
+	"github.com/PHANQUOCTHANG/redis-golang/internal/command"
+	"github.com/PHANQUOCTHANG/redis-golang/internal/network"
+)
+
+// Config holds the server settings known so far.
+type Config struct {
+	Bind string
+	Port int
+	// MaxBatch caps the pipelined commands one event may carry.
+	MaxBatch int
+	// OutputLimit is the most reply bytes queued per client before it is
+	// disconnected (a hard limit; per-class limits come with pub/sub).
+	OutputLimit int
+}
+
+// DefaultConfig: port 6380 so a real Redis can keep 6379; bound to loopback
+// only, like Redis' protected mode.
+func DefaultConfig() Config {
+	return Config{
+		Bind:        "127.0.0.1",
+		Port:        6380,
+		MaxBatch:    1024,
+		OutputLimit: 256 << 20,
+	}
+}
+
+// Server is a running instance.
+type Server struct {
+	cfg      Config
+	log      *slog.Logger
+	registry *command.Registry
+
+	ln      *network.Listener
+	events  chan network.Event
+	clients map[*network.Conn]*command.Client // executor only
+
+	stop      chan struct{}
+	execDone  chan struct{}
+	serveDone chan struct{}
+	closeOnce sync.Once
+}
+
+// New returns a server that is not listening yet.
+func New(cfg Config, log *slog.Logger) *Server {
+	if log == nil {
+		log = slog.Default()
+	}
+	return &Server{
+		cfg:       cfg,
+		log:       log,
+		registry:  command.Builtin(),
+		events:    make(chan network.Event, 1024),
+		clients:   make(map[*network.Conn]*command.Client),
+		stop:      make(chan struct{}),
+		execDone:  make(chan struct{}),
+		serveDone: make(chan struct{}),
+	}
+}
+
+// Start listens and starts the executor. It returns once the port is open.
+func (s *Server) Start() error {
+	addr := net.JoinHostPort(s.cfg.Bind, strconv.Itoa(s.cfg.Port))
+	ln, err := network.Listen(addr, s.events, network.Options{
+		MaxBatch:    s.cfg.MaxBatch,
+		OutputLimit: s.cfg.OutputLimit,
+		Logger:      s.log,
+	})
+	if err != nil {
+		return err
+	}
+	s.ln = ln
+	go s.run()
+	go func() {
+		defer close(s.serveDone)
+		if err := ln.Serve(); err != nil {
+			s.log.Error("accept loop stopped", "err", err)
+		}
+	}()
+	s.log.Info("ready to accept connections", "addr", ln.Addr().String())
+	return nil
+}
+
+// Addr is the bound address; useful with port 0 in tests.
+func (s *Server) Addr() net.Addr { return s.ln.Addr() }
+
+// Close disconnects every client and stops the executor. Replies not yet
+// sent are dropped; graceful shutdown comes with persistence (phase 3).
+func (s *Server) Close() error {
+	if s.ln == nil {
+		return errors.New("server not started")
+	}
+	var err error
+	s.closeOnce.Do(func() {
+		// Connections first: their reader goroutines may be waiting to hand
+		// events to the executor, which is still running here.
+		err = s.ln.Close()
+		<-s.serveDone
+		close(s.stop)
+		<-s.execDone
+	})
+	return err
+}
+
+// run is the executor loop.
+func (s *Server) run() {
+	defer close(s.execDone)
+	for {
+		select {
+		case ev := <-s.events:
+			s.handle(ev)
+		case <-s.stop:
+			return
+		}
+	}
+}
+
+func (s *Server) handle(ev network.Event) {
+	switch ev.Kind {
+	case network.EventOpen:
+		s.clients[ev.Conn] = command.NewClient(ev.Conn.ID())
+
+	case network.EventClose:
+		delete(s.clients, ev.Conn)
+		// The peer stopped sending; still deliver replies already queued
+		// (e.g. "printf 'PING\r\n' | nc" half-closes before reading).
+		ev.Conn.CloseAfterWrite()
+
+	case network.EventCommands:
+		c := s.clients[ev.Conn]
+		if c == nil {
+			return
+		}
+		for _, args := range ev.Commands {
+			if c.CloseAfterReply {
+				break
+			}
+			s.call(c, args)
+		}
+		if ev.Err != nil && !c.CloseAfterReply {
+			c.Reply.Error("ERR " + ev.Err.Error())
+			c.CloseAfterReply = true
+		}
+		s.flush(ev.Conn, c)
+	}
+}
+
+// replyBufKeep: a reply buffer that grew past this is released after use.
+const replyBufKeep = 64 << 10
+
+// flush hands the batch's replies to the connection's writer in one piece,
+// so a pipeline costs one socket write.
+func (s *Server) flush(conn *network.Conn, c *command.Client) {
+	conn.Write(c.Reply.Bytes())
+	c.Reply.Reset(replyBufKeep)
+	if c.CloseAfterReply {
+		conn.CloseAfterWrite()
+	}
+}
