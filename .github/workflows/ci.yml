@@ -1,0 +1,56 @@
+name: ci
+
+on:
+  push:
+    branches: [main, development]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+
+      - name: gofmt
+        run: test -z "$(gofmt -s -l . | tee /dev/stderr)"
+
+      - name: vet
+        run: go vet ./...
+
+      - name: test (race)
+        run: go test -race -count=1 ./...
+
+      - name: fuzz (short)
+        run: make fuzz FUZZTIME=30s
+
+  e2e:
+    # Real clients (redis-cli, redis-benchmark) against the Linux build.
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+
+      - name: build
+        run: make build
+
+      - name: start server
+        run: |
+          ./bin/redis-server --port 6380 &
+          for i in $(seq 1 50); do nc -z 127.0.0.1 6380 && break; sleep 0.1; done
+
+      - name: redis-cli ping
+        run: |
+          out=$(docker run --rm --network host redis:7-alpine redis-cli -p 6380 ping)
+          echo "$out"
+          test "$out" = "PONG"
+
+      - name: redis-benchmark ping with pipeline
+        run: |
+          docker run --rm --network host redis:7-alpine \
+            redis-benchmark -p 6380 -t ping -n 200000 -c 50 -P 16 -q
