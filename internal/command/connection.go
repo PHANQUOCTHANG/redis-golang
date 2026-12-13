@@ -12,10 +12,10 @@ const RedisVersion = "7.4.0"
 // Connection commands: PING, ECHO, QUIT, HELLO.
 
 func registerConnection(r *Registry) {
-	r.Register(&Command{Name: "ping", Arity: -1, Handler: ping})
-	r.Register(&Command{Name: "echo", Arity: 2, Handler: echo})
-	r.Register(&Command{Name: "quit", Arity: -1, Handler: quit})
-	r.Register(&Command{Name: "hello", Arity: -1, Handler: hello})
+	r.Register(&Command{Name: "ping", Arity: -1, Flags: FlagFast, Handler: ping})
+	r.Register(&Command{Name: "echo", Arity: 2, Flags: FlagFast, Handler: echo})
+	r.Register(&Command{Name: "quit", Arity: -1, Flags: FlagNoScript | FlagLoading | FlagStale | FlagFast, Handler: quit})
+	r.Register(&Command{Name: "hello", Arity: -1, Flags: FlagNoScript | FlagLoading | FlagStale | FlagFast, Handler: hello})
 }
 
 // PING [message]

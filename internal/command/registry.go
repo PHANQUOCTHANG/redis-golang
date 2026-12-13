@@ -4,12 +4,51 @@
 package command
 
 import (
+	"slices"
 	"strings"
 )
 
 // Handler runs a command. args[0] is the command name as the client sent it.
 // The arity is already checked when a handler runs.
 type Handler func(c *Client, args [][]byte)
+
+// Flags describe how a command behaves. The dispatcher uses them to decide
+// what a command may do in the current state (loading, OOM, MULTI, replica).
+type Flags uint32
+
+const (
+	FlagWrite    Flags = 1 << iota // may modify the dataset
+	FlagReadOnly                   // reads data, never modifies it
+	FlagDenyOOM                    // may grow memory: refused when over maxmemory
+	FlagAdmin                      // administrative (SAVE, SHUTDOWN, CONFIG ...)
+	FlagPubSub                     // pub/sub related
+	FlagNoScript                   // not allowed in scripts
+	FlagLoading                    // allowed while the dataset is loading
+	FlagStale                      // allowed on a replica with stale data
+	FlagFast                       // O(1) or O(log N); never blocks for long
+	FlagBlocking                   // may block the client (BLPOP ...)
+)
+
+var flagNames = []struct {
+	flag Flags
+	name string
+}{
+	{FlagWrite, "write"}, {FlagReadOnly, "readonly"}, {FlagDenyOOM, "denyoom"},
+	{FlagAdmin, "admin"}, {FlagPubSub, "pubsub"}, {FlagNoScript, "noscript"},
+	{FlagLoading, "loading"}, {FlagStale, "stale"}, {FlagFast, "fast"},
+	{FlagBlocking, "blocking"},
+}
+
+// Names returns the flag names as COMMAND INFO prints them.
+func (f Flags) Names() []string {
+	var out []string
+	for _, fn := range flagNames {
+		if f&fn.flag != 0 {
+			out = append(out, fn.name)
+		}
+	}
+	return out
+}
 
 // Command describes one command or subcommand.
 type Command struct {
@@ -18,12 +57,38 @@ type Command struct {
 	// Arity counts the command name (and the subcommand name, for a
 	// subcommand). Positive: exactly Arity arguments. Negative: at least -Arity.
 	Arity   int
+	Flags   Flags
 	Handler Handler
+
+	// Key positions, as in Redis' legacy key spec: keys are at FirstKey,
+	// FirstKey+Step, ... up to LastKey. FirstKey 0 means no keys; LastKey -1
+	// means the last argument, -2 the one before it.
+	FirstKey, LastKey, Step int
+
 	// Subcommands makes this a container command (COMMAND, CONFIG, CLIENT).
 	// It is keyed by lowercase name.
 	Subcommands map[string]*Command
 
 	parent *Command
+}
+
+// Keys returns the key arguments of args (a full command line). The
+// dispatcher will use it for WATCH, propagation and blocking.
+func (c *Command) Keys(args [][]byte) [][]byte {
+	if c.FirstKey <= 0 || c.FirstKey >= len(args) {
+		return nil
+	}
+	last := c.LastKey
+	if last < 0 {
+		last = len(args) + last
+	}
+	last = min(last, len(args)-1)
+	step := max(c.Step, 1)
+	var keys [][]byte
+	for i := c.FirstKey; i <= last; i += step {
+		keys = append(keys, args[i])
+	}
+	return keys
 }
 
 // FullName is the name Redis uses in error messages: "get", "command|docs".
@@ -65,6 +130,19 @@ func (r *Registry) Register(cmd *Command) {
 
 // Len returns the number of top-level commands.
 func (r *Registry) Len() int { return len(r.cmds) }
+
+// Lookup returns the top-level command with that name (any case), or nil.
+func (r *Registry) Lookup(name []byte) *Command { return lookup(r.cmds, name) }
+
+// All returns the top-level commands sorted by name.
+func (r *Registry) All() []*Command {
+	out := make([]*Command, 0, len(r.cmds))
+	for _, c := range r.cmds {
+		out = append(out, c)
+	}
+	slices.SortFunc(out, func(a, b *Command) int { return strings.Compare(a.Name, b.Name) })
+	return out
+}
 
 // maxNameLen is longer than any command name; longer input cannot match.
 const maxNameLen = 32
