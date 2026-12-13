@@ -5,5 +5,6 @@ func Builtin() *Registry {
 	r := NewRegistry()
 	registerConnection(r)
 	registerServer(r)
+	registerString(r)
 	return r
 }
