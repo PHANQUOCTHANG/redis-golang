@@ -88,3 +88,28 @@ func TestQuit(t *testing.T) {
 		t.Fatal("QUIT must close the connection")
 	}
 }
+
+func TestCommandIntrospection(t *testing.T) {
+	r := Builtin()
+	c := NewClient(1)
+	tests := []struct {
+		args []string
+		want string
+	}{
+		{[]string{"COMMAND", "INFO", "ping"}, `[["ping" :-1 [+fast] :0 :0 :0 [] [] [] []]]`},
+		{[]string{"COMMAND", "INFO", "nope"}, `[$nil]`},
+		{[]string{"COMMAND", "GETKEYS", "ping"}, "-ERR The command has no key arguments"},
+		{[]string{"COMMAND", "GETKEYS", "nope", "x"}, "-ERR Invalid command specified"},
+		{[]string{"COMMAND", "GETKEYS", "echo", "a", "b"}, "-ERR Invalid number of arguments specified for command"},
+	}
+	for _, tt := range tests {
+		if got := run(t, r, c, tt.args...); got != tt.want {
+			t.Errorf("%q\n got  %s\n want %s", tt.args, got, tt.want)
+		}
+	}
+	// COMMAND lists every command, and its subcommands are nested.
+	got := run(t, r, c, "COMMAND")
+	if !strings.Contains(got, `"command|getkeys"`) || !strings.Contains(got, `"hello"`) {
+		t.Fatalf("COMMAND output incomplete: %s", got)
+	}
+}
