@@ -1,0 +1,13 @@
+package core
+
+import "time"
+
+// serverCron runs Hz times a second inside the executor, like Redis'
+// serverCron. Since it runs on the executor goroutine, it may touch the
+// keyspace, but every job must stay short: clients wait meanwhile.
+func (s *Server) serverCron() {
+	now := time.Now().UnixMilli()
+	// Redis gives active expiration 25% of the cron period.
+	budget := time.Second / time.Duration(s.cfg.Hz) / 4
+	s.keyspace.ActiveExpireCycle(now, budget)
+}

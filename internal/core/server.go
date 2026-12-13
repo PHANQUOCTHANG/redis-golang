@@ -10,6 +10,7 @@ import (
 	"net"
 	"strconv"
 	"sync"
+	"time"
 
 	"github.com/PHANQUOCTHANG/redis-golang/internal/command"
 	"github.com/PHANQUOCTHANG/redis-golang/internal/db"
@@ -27,6 +28,8 @@ type Config struct {
 	OutputLimit int
 	// Databases is the number of numbered databases (SELECT 0..n-1).
 	Databases int
+	// Hz is how many times per second the cron runs (active expiration ...).
+	Hz int
 }
 
 // DefaultConfig: port 6380 so a real Redis can keep 6379; bound to loopback
@@ -38,6 +41,7 @@ func DefaultConfig() Config {
 		MaxBatch:    1024,
 		OutputLimit: 256 << 20,
 		Databases:   16,
+		Hz:          10,
 	}
 }
 
@@ -124,10 +128,14 @@ func (s *Server) Close() error {
 // run is the executor loop.
 func (s *Server) run() {
 	defer close(s.execDone)
+	cron := time.NewTicker(time.Second / time.Duration(s.cfg.Hz))
+	defer cron.Stop()
 	for {
 		select {
 		case ev := <-s.events:
 			s.handle(ev)
+		case <-cron.C:
+			s.serverCron()
 		case <-s.stop:
 			return
 		}
