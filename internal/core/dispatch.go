@@ -1,6 +1,10 @@
 package core
 
-import "github.com/PHANQUOCTHANG/redis-golang/internal/command"
+import (
+	"time"
+
+	"github.com/PHANQUOCTHANG/redis-golang/internal/command"
+)
 
 // call runs one command for client c, in the order Redis' processCommand
 // checks things. Only lookup and arity exist so far; AUTH, MULTI, OOM and
@@ -11,5 +15,13 @@ func (s *Server) call(c *command.Client, args [][]byte) {
 		c.Reply.Error(errMsg)
 		return
 	}
-	cmd.Handler(c, args)
+	x := &s.ctx
+	x.Client = c
+	x.Keyspace = s.keyspace
+	x.DB = s.keyspace.DB(c.DB)
+	// The logical time of the command: read once, used by every expiration
+	// check inside it.
+	x.Now = time.Now().UnixMilli()
+	cmd.Handler(x, args)
+	x.Client = nil
 }

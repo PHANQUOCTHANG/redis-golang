@@ -10,7 +10,7 @@ import (
 
 // Handler runs a command. args[0] is the command name as the client sent it.
 // The arity is already checked when a handler runs.
-type Handler func(c *Client, args [][]byte)
+type Handler func(c *Ctx, args [][]byte)
 
 // Flags describe how a command behaves. The dispatcher uses them to decide
 // what a command may do in the current state (loading, OOM, MULTI, replica).

@@ -15,7 +15,7 @@ func argv(s ...string) [][]byte {
 
 func testRegistry() *Registry {
 	r := NewRegistry()
-	noop := func(*Client, [][]byte) {}
+	noop := func(*Ctx, [][]byte) {}
 	r.Register(&Command{Name: "get", Arity: 2, Handler: noop})
 	r.Register(&Command{Name: "del", Arity: -2, Handler: noop})
 	r.Register(&Command{Name: "config", Arity: -2, Handler: noop, Subcommands: map[string]*Command{

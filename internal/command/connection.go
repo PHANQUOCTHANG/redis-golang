@@ -1,6 +1,7 @@
 package command
 
 import (
+	"math"
 	"strconv"
 	"strings"
 )
@@ -16,10 +17,30 @@ func registerConnection(r *Registry) {
 	r.Register(&Command{Name: "echo", Arity: 2, Flags: FlagFast, Handler: echo})
 	r.Register(&Command{Name: "quit", Arity: -1, Flags: FlagNoScript | FlagLoading | FlagStale | FlagFast, Handler: quit})
 	r.Register(&Command{Name: "hello", Arity: -1, Flags: FlagNoScript | FlagLoading | FlagStale | FlagFast, Handler: hello})
+	r.Register(&Command{Name: "select", Arity: 2, Flags: FlagLoading | FlagStale | FlagFast, Handler: selectDB})
+}
+
+// SELECT index
+func selectDB(c *Ctx, args [][]byte) {
+	i, ok := ParseInt(args[1])
+	if !ok {
+		c.Reply.Error(ErrNotInteger)
+		return
+	}
+	if i < math.MinInt32 || i > math.MaxInt32 {
+		c.Reply.Error("ERR value is out of range, value must between -2147483648 and 2147483647")
+		return
+	}
+	if i < 0 || i >= int64(c.Keyspace.Count()) {
+		c.Reply.Error(ErrDBIndex)
+		return
+	}
+	c.SelectDB(int(i))
+	c.Reply.OK()
 }
 
 // PING [message]
-func ping(c *Client, args [][]byte) {
+func ping(c *Ctx, args [][]byte) {
 	switch len(args) {
 	case 1:
 		c.Reply.SimpleString("PONG")
@@ -31,13 +52,13 @@ func ping(c *Client, args [][]byte) {
 }
 
 // ECHO message
-func echo(c *Client, args [][]byte) {
+func echo(c *Ctx, args [][]byte) {
 	c.Reply.Bulk(args[1])
 }
 
 // QUIT: reply OK, then close once the reply is sent. Commands pipelined
 // after QUIT are not executed.
-func quit(c *Client, _ [][]byte) {
+func quit(c *Ctx, _ [][]byte) {
 	c.Reply.OK()
 	c.CloseAfterReply = true
 }
@@ -47,7 +68,7 @@ func quit(c *Client, _ [][]byte) {
 // Only RESP2 is spoken until phase 4, so "HELLO 3" fails with NOPROTO, and
 // clients such as go-redis fall back to RESP2. With no requirepass the
 // "default" user accepts any password, as in Redis.
-func hello(c *Client, args [][]byte) {
+func hello(c *Ctx, args [][]byte) {
 	next := 1
 	if len(args) >= 2 {
 		ver, err := strconv.ParseInt(string(args[1]), 10, 64)
