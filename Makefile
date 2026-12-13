@@ -3,7 +3,7 @@ BIN       := bin/redis-server
 PKG       := ./...
 FUZZTIME  ?= 30s
 
-.PHONY: all build build-linux run test race fuzz bench vet fmt docker-up docker-down clean
+.PHONY: all build build-linux run test race fuzz bench vet fmt compat docker-up docker-down clean
 
 all: vet test
 
@@ -26,6 +26,12 @@ race:
 fuzz:
 	$(GO) test ./internal/resp -run '^$$' -fuzz '^FuzzReadCommand$$' -fuzztime $(FUZZTIME)
 	$(GO) test ./internal/resp -run '^$$' -fuzz '^FuzzReadValue$$' -fuzztime $(FUZZTIME)
+	$(GO) test ./internal/datastruct/glob -run '^$$' -fuzz '^FuzzMatch$$' -fuzztime $(FUZZTIME)
+
+# Compare replies with a real Redis 7.4 (started in Docker on port 6391).
+compat:
+	docker run -d --rm --name redis-compat -p 6391:6379 redis:7.4-alpine
+	REDIS_REF_ADDR=127.0.0.1:6391 $(GO) test -count=1 ./test/compat; status=$$?; docker stop redis-compat; exit $$status
 
 bench:
 	$(GO) test -run '^$$' -bench . -benchmem $(PKG)

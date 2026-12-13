@@ -1,0 +1,206 @@
+// Package compat sends the same command sequences to this server and to a
+// real Redis and requires identical replies, byte for byte once decoded,
+// error messages included. It is the strongest evidence of compatibility.
+//
+// It needs a reference server and is skipped without one:
+//
+//	docker run -d --rm -p 6391:6379 redis:7.4-alpine
+//	REDIS_REF_ADDR=127.0.0.1:6391 go test ./test/compat
+//
+// Every new command must get scripts here.
+package compat
+
+import (
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/PHANQUOCTHANG/redis-golang/internal/core"
+	"github.com/PHANQUOCTHANG/redis-golang/internal/resp"
+)
+
+// A script is run on a fresh dataset on both servers. Each line is one
+// command, with optional prefixes:
+//
+//	~sort    compare array replies as sets (KEYS order is unspecified)
+//	~any     run, but do not compare (RANDOMKEY ...)
+//	~near=N  integer replies may differ by N (PTTL)
+//	~scan    run "SCAN 0 <args>" to the end on both, compare the sorted keys
+type script struct {
+	name  string
+	lines []string
+}
+
+var scripts []script
+
+// add registers a script; called from the per-group files' init.
+func add(name string, lines ...string) {
+	scripts = append(scripts, script{name: name, lines: lines})
+}
+
+func TestCompat(t *testing.T) {
+	refAddr := os.Getenv("REDIS_REF_ADDR")
+	if refAddr == "" {
+		t.Skip("REDIS_REF_ADDR not set: no reference Redis to compare with")
+	}
+	cfg := core.DefaultConfig()
+	cfg.Port = 0
+	srv := core.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err := srv.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	ref := dial(t, refAddr)
+	ours := dial(t, srv.Addr().String())
+	if v := ref.do("HELLO"); !strings.Contains(v, `"version" "7.4.`) {
+		t.Fatalf("reference must be Redis 7.4, HELLO says %s", v)
+	}
+
+	for _, s := range scripts {
+		t.Run(s.name, func(t *testing.T) {
+			for _, c := range []*conn{ref, ours} {
+				c.do("SELECT", "0")
+				c.do("FLUSHALL")
+			}
+			for _, line := range s.lines {
+				mode, args := parseLine(t, line)
+				if mode == "scan" {
+					want, got := scanAll(ref, args), scanAll(ours, args)
+					if want != got {
+						t.Errorf("%s\n  redis: %s\n  ours:  %s", line, want, got)
+					}
+					continue
+				}
+				want, got := ref.doValue(args...), ours.doValue(args...)
+				if !same(mode, want, got) {
+					t.Errorf("%s\n  redis: %s\n  ours:  %s", line, want, got)
+				}
+			}
+		})
+	}
+}
+
+func same(mode string, want, got resp.Value) bool {
+	switch {
+	case mode == "any":
+		return true
+	case mode == "sort":
+		return sortedString(want) == sortedString(got)
+	case strings.HasPrefix(mode, "near="):
+		n, _ := strconv.ParseInt(strings.TrimPrefix(mode, "near="), 10, 64)
+		if want.Type == resp.Integer && got.Type == resp.Integer {
+			d := want.Int - got.Int
+			return -n <= d && d <= n
+		}
+	}
+	return want.String() == got.String()
+}
+
+func sortedString(v resp.Value) string {
+	if v.Type != resp.Array {
+		return v.String()
+	}
+	elems := make([]string, len(v.Array))
+	for i, e := range v.Array {
+		elems[i] = e.String()
+	}
+	slices.Sort(elems)
+	return fmt.Sprint(elems)
+}
+
+// scanAll iterates SCAN to the end and returns the sorted, de-duplicated keys.
+func scanAll(c *conn, args []string) string {
+	seen := map[string]bool{}
+	cursor := "0"
+	for i := 0; i < 100_000; i++ {
+		v := c.doValue(append([]string{"SCAN", cursor}, args...)...)
+		if v.Type != resp.Array || len(v.Array) != 2 {
+			return v.String()
+		}
+		for _, k := range v.Array[1].Array {
+			seen[string(k.Str)] = true
+		}
+		cursor = string(v.Array[0].Str)
+		if cursor == "0" {
+			break
+		}
+	}
+	keys := make([]string, 0, len(seen))
+	for k := range seen {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	return fmt.Sprint(keys)
+}
+
+// parseLine splits a script line into its mode and arguments. Arguments are
+// separated by spaces; a Go-quoted argument ("a b", "\x00") may hold any byte.
+func parseLine(t *testing.T, line string) (mode string, args []string) {
+	if strings.HasPrefix(line, "~") {
+		mode, line, _ = strings.Cut(line[1:], " ")
+	}
+	for line = strings.TrimSpace(line); line != ""; line = strings.TrimSpace(line) {
+		if line[0] == '"' {
+			end := 1
+			for end < len(line) && (line[end] != '"' || line[end-1] == '\\') {
+				end++
+			}
+			arg, err := strconv.Unquote(line[:end+1])
+			if err != nil {
+				t.Fatalf("bad quoted argument in %q: %v", line, err)
+			}
+			args = append(args, arg)
+			line = line[end+1:]
+			continue
+		}
+		sp := strings.IndexByte(line, ' ')
+		if sp < 0 {
+			sp = len(line)
+		}
+		args = append(args, line[:sp])
+		line = line[sp:]
+	}
+	return mode, args
+}
+
+type conn struct {
+	t  *testing.T
+	nc net.Conn
+	r  *resp.Reader
+}
+
+func dial(t *testing.T, addr string) *conn {
+	nc, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { nc.Close() })
+	return &conn{t: t, nc: nc, r: resp.NewReader(nc)}
+}
+
+func (c *conn) doValue(args ...string) resp.Value {
+	var b strings.Builder
+	fmt.Fprintf(&b, "*%d\r\n", len(args))
+	for _, a := range args {
+		fmt.Fprintf(&b, "$%d\r\n%s\r\n", len(a), a)
+	}
+	_ = c.nc.SetDeadline(time.Now().Add(10 * time.Second))
+	if _, err := io.WriteString(c.nc, b.String()); err != nil {
+		c.t.Fatal(err)
+	}
+	v, err := c.r.ReadValue()
+	if err != nil {
+		c.t.Fatalf("%q: %v", args, err)
+	}
+	return v
+}
+
+func (c *conn) do(args ...string) string { return c.doValue(args...).String() }
