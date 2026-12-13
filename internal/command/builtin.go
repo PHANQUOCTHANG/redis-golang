@@ -1,0 +1,8 @@
+package command
+
+// Builtin returns a table with every command the server implements.
+func Builtin() *Registry {
+	r := NewRegistry()
+	registerConnection(r)
+	return r
+}
