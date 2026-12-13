@@ -117,7 +117,7 @@ func parseExpireFlags(c *Ctx, opts [][]byte) (int, bool) {
 // does not exist, -1 if it has no TTL. Seconds are rounded, as in Redis.
 func ttlCmd(ms, absolute bool) Handler {
 	return func(c *Ctx, args [][]byte) {
-		if c.DB.LookupRead(args[1], c.Now) == nil {
+		if c.DB.LookupReadNoTouch(args[1], c.Now) == nil {
 			c.Reply.Integer(-2)
 			return
 		}

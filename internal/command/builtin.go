@@ -7,5 +7,6 @@ func Builtin() *Registry {
 	registerServer(r)
 	registerString(r)
 	registerExpire(r)
+	registerKeys(r)
 	return r
 }

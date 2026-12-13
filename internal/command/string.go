@@ -249,12 +249,8 @@ func getex(c *Ctx, args [][]byte) {
 		c.Reply.Error(ErrSyntax)
 		return
 	}
-	var when int64
-	if o.flags&optExpire != 0 {
-		if when, ok = expireAt(c, o.expire, o.flags, "getex"); !ok {
-			return
-		}
-	}
+	// Redis looks the key up before it validates the expire time: GETEX on
+	// a missing key replies nil even with an invalid time.
 	obj, ok := lookupString(c, args[1], false)
 	if !ok {
 		return
@@ -262,6 +258,12 @@ func getex(c *Ctx, args [][]byte) {
 	if obj == nil {
 		c.Reply.NullBulk()
 		return
+	}
+	var when int64
+	if o.flags&optExpire != 0 {
+		if when, ok = expireAt(c, o.expire, o.flags, "getex"); !ok {
+			return
+		}
 	}
 	c.Reply.Bulk(obj.Bytes())
 	switch {
