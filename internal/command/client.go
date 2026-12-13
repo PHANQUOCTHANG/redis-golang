@@ -10,6 +10,10 @@ type Client struct {
 	// DB is the index of the selected database (SELECT).
 	DB int
 
+	// scan is the key snapshot of this client's SCAN in progress (MVP, see
+	// keys.go).
+	scan scanSnapshot
+
 	// Reply collects the replies of the batch being executed. The executor
 	// hands its bytes to the connection after the batch.
 	Reply resp.Writer

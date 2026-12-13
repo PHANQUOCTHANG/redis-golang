@@ -45,6 +45,25 @@ func (d *DB) LookupRead(key []byte, now int64) *Object {
 	return o
 }
 
+// LookupReadNoTouch is LookupRead without refreshing the access time, for
+// commands that only inspect a key (EXISTS, TYPE, TTL), as Redis'
+// LOOKUP_NOTOUCH.
+func (d *DB) LookupReadNoTouch(key []byte, now int64) *Object {
+	o := d.lookup(key, now)
+	if o == nil {
+		d.stats.KeyspaceMisses++
+	} else {
+		d.stats.KeyspaceHits++
+	}
+	return o
+}
+
+// Peek returns the live object at key without counting a hit or miss and
+// without refreshing its access time. Expired keys are still deleted.
+func (d *DB) Peek(key []byte, now int64) *Object {
+	return d.lookup(key, now)
+}
+
 // LookupWrite returns the live object at key, or nil, before modifying it.
 // It does not count hits or misses.
 func (d *DB) LookupWrite(key []byte, now int64) *Object {
