@@ -26,8 +26,8 @@ type DB struct {
 func newDB(id int, stats *Stats) *DB {
 	return &DB{
 		ID:      id,
-		dict:    newMapTable[*Object](),
-		expires: newMapTable[int64](),
+		dict:    newDenseTable[*Object](),
+		expires: newDenseTable[int64](),
 		stats:   stats,
 	}
 }
@@ -166,6 +166,9 @@ func (d *DB) ForEach(now int64, fn func(key string, o *Object) bool) {
 type Keyspace struct {
 	dbs   []*DB
 	Stats Stats
+
+	expireCursor int      // database where the next active expire cycle starts
+	sampleBuf    []string // reused by the active expire cycle
 }
 
 // NewKeyspace returns n empty databases (Redis' default is 16).
