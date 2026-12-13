@@ -561,7 +561,7 @@ Các phần phụ thuộc hệ điều hành (crash `kill -9`, `fsync`, `rename`
 
 Máy phát triển hiện tại (kiểm tra ngày 13/12/2026): Go 1.27.3, Docker Desktop 28.4 (engine Linux), đã có image `redis:7-alpine`. WSL **chỉ có** distro `docker-desktop`, chưa có Ubuntu. Chưa cài `redis-cli`.
 
-- `go.mod` khai báo `go 1.24` trở lên (máy dev dùng 1.27.3; CI dùng phiên bản ổn định mới nhất).
+- `go.mod` khai báo `go 1.26` (yêu cầu của `go-redis` v9 mới nhất, chỉ dùng trong test; máy dev dùng 1.27.3; CI dùng phiên bản ổn định mới nhất).
 - Redis không có bản chính thức cho Windows. **Docker là con đường chính** để có `redis-cli`, `redis-benchmark` và Redis thật để so sánh:
   ```bash
   # redis-cli / redis-benchmark nối vào server Go đang chạy trên Windows

@@ -1,4 +1,4 @@
-# Go server and a real Redis 7 side by side, on one Docker network.
+# Go server and a real Redis 7.4 side by side, on one Docker network.
 #   docker compose up -d --build
 #   docker compose run --rm cli redis-cli -h redis-go -p 6380 ping
 #   docker compose run --rm cli redis-benchmark -h redis-go -p 6380 -t ping -P 16 -q
@@ -9,13 +9,13 @@ services:
       - "6380:6380"
 
   redis-ref:
-    image: redis:7-alpine
+    image: redis:7.4-alpine
     ports:
       - "6379:6379"
 
   # One-off tools container: redis-cli and redis-benchmark.
   cli:
-    image: redis:7-alpine
+    image: redis:7.4-alpine
     profiles: ["tools"]
     depends_on: [redis-go, redis-ref]
     entrypoint: []
