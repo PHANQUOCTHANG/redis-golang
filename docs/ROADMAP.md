@@ -74,7 +74,7 @@ Cột **Bài toán khó** là thứ cần hiểu sâu và là chất liệu đ�
 | F1.5 | Lệnh TTL | `EXPIRE/PEXPIRE/EXPIREAT/PEXPIREAT` (+ NX/XX/GT/LT), `TTL/PTTL`, `PERSIST`, `EXPIRETIME` | Quy hết về thời điểm tuyệt đối (ms); `TTL` trả −2/−1; TTL ≤ 0 thì **xoá ngay** | Integration test | 4 | W3 | ☑ | §4.5 |
 | F1.6 | Hết hạn lazy + active | Kiểm tra hết hạn mỗi lần truy cập; cron `hz=10` lấy mẫu 20 key, nếu >25% hết hạn thì lặp | **Ngân sách thời gian** cho mỗi vòng để không làm nghẽn executor | 1 triệu key TTL ngắn được xoá hết, latency p99 không tăng vọt | 5 | W3 | ☑ | §2.3, §4.5 |
 | F1.7 | Lệnh Key | `DEL`, `UNLINK`, `EXISTS` (đếm trùng), `TYPE`, `RENAME/RENAMENX` (giữ TTL), `KEYS`, `SCAN` (bản MVP: chụp danh sách key), `DBSIZE`, `FLUSHDB/FLUSHALL`, `RANDOMKEY` | Glob matcher: `* ? [abc] [^a] [a-z] \` | Unit test glob + integration test | 6 | W3 | ☑ | §4.3 |
-| F1.8 | So sánh chéo (bản đầu) | Gửi cùng chuỗi lệnh tới server Go và `redis:7`, so từng reply | Bỏ qua lệnh không tất định (`RANDOMKEY`, thứ tự `KEYS`); so lỗi theo tiền tố | Chạy trong CI; từ đây **mỗi lệnh mới đều thêm vào bộ so sánh** | 3 | W3 | ◐ | §6 |
+| F1.8 | So sánh chéo (bản đầu) | Gửi cùng chuỗi lệnh tới server Go và `redis:7`, so từng reply | Bỏ qua lệnh không tất định (`RANDOMKEY`, thứ tự `KEYS`); so lỗi theo tiền tố | Chạy trong CI; từ đây **mỗi lệnh mới đều thêm vào bộ so sánh** | 3 | W3 | ☑ | §6 |
 
 **M1 (03/01/2027):** `redis-cli` thao tác SET/GET/EXPIRE đầy đủ; toàn bộ integration test pass với `-race`; so sánh chéo với Redis 7 không có sai khác.
 
