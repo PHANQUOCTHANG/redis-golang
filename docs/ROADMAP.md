@@ -197,7 +197,7 @@ Khi làm xong mỗi giai đoạn, phải tự trả lời được các câu dư
 
 ## 5. Quy trình làm việc
 
-- Mỗi feature một nhánh `feat/<id>-<tên-ngắn>` (ví dụ `feat/f2.4-skiplist`) tách từ `development`, merge lại khi đạt DoD.
+- Mỗi feature một nhánh `feat/<tên-ngắn>` (ví dụ `feat/skiplist`, không kèm mã feature) tách từ `development`, merge lại khi đạt DoD.
 - Commit theo Conventional Commits: `feat(resp): ...`, `fix(db): ...`, `test(zset): ...`, `docs: ...`.
 - `development` → `main` chỉ tại các mốc M1–M5, kèm tag (`v0.1.0` … `v1.0.0`).
 - Cuối mỗi tuần: cập nhật cột **TT** trong file này, ghi số giờ thực tế nếu lệch nhiều so với ước lượng.
