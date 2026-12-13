@@ -57,7 +57,7 @@ Cột **Bài toán khó** là thứ cần hiểu sâu và là chất liệu đ�
 
 | ID | Feature | Nghiệp vụ chính | Bài toán khó | Kiểm chứng (DoD) | Giờ | TT | Tham chiếu |
 |---|---|---|---|---|---|---|---|
-| F0.1 | Khởi tạo dự án | `go.mod`, `cmd/redis-server`, flag `--port 6380`, Makefile (`build test race fuzz bench`), CI GitHub Actions; `Dockerfile` (build `GOOS=linux`) + `docker-compose.yml` (server Go + `redis:7` tham chiếu) | Dựng sẵn môi trường Linux ngay từ đầu vì máy dev là Windows | CI xanh trên `development`; `docker compose up` chạy được cả hai server | 4 | ◐ | §3, §8 |
+| F0.1 | Khởi tạo dự án | `go.mod`, `cmd/redis-server`, flag `--port 6380`, Makefile (`build test race fuzz bench`), CI GitHub Actions; `Dockerfile` (build `GOOS=linux`) + `docker-compose.yml` (server Go + `redis:7` tham chiếu) | Dựng sẵn môi trường Linux ngay từ đầu vì máy dev là Windows | CI xanh trên `development`; `docker compose up` chạy được cả hai server | 4 | ☑ | §3, §8 |
 | F0.2 | RESP reader | 5 kiểu RESP2 (`+ - : $ *`), null bulk/array, inline command (`PING\r\n`) | Gói TCP **bị cắt đôi / dính nhau** → đọc kiểu streaming bằng `bufio`; **chống DoS**: giới hạn bulk 512MB, không `make` theo độ dài client gửi lên; lỗi giao thức thì đóng kết nối | Unit test + `go test -fuzz` 1 phút không panic | 6 | ☑ | §4.1 |
 | F0.3 | RESP writer | Encode reply: OK, error, integer, bulk, array, null | Tránh cấp phát thừa khi encode | Unit test so khớp từng byte | 2 | ☑ | §4.1 |
 | F0.4 | Network + executor | Accept TCP, mỗi kết nối 1 reader + 1 writer goroutine, **1 executor duy nhất** | Gom **batch** lệnh pipeline để qua channel một lần; reply phải **đúng thứ tự**; executor không bao giờ chờ client chậm | `redis-benchmark -t ping -P 16` chạy ổn, không goroutine leak | 5 | ☑ | §2.1 |
