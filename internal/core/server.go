@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/PHANQUOCTHANG/redis-golang/internal/command"
+	"github.com/PHANQUOCTHANG/redis-golang/internal/db"
 	"github.com/PHANQUOCTHANG/redis-golang/internal/network"
 )
 
@@ -24,6 +25,8 @@ type Config struct {
 	// OutputLimit is the most reply bytes queued per client before it is
 	// disconnected (a hard limit; per-class limits come with pub/sub).
 	OutputLimit int
+	// Databases is the number of numbered databases (SELECT 0..n-1).
+	Databases int
 }
 
 // DefaultConfig: port 6380 so a real Redis can keep 6379; bound to loopback
@@ -34,6 +37,7 @@ func DefaultConfig() Config {
 		Port:        6380,
 		MaxBatch:    1024,
 		OutputLimit: 256 << 20,
+		Databases:   16,
 	}
 }
 
@@ -42,6 +46,8 @@ type Server struct {
 	cfg      Config
 	log      *slog.Logger
 	registry *command.Registry
+	keyspace *db.Keyspace
+	ctx      command.Ctx // reused for every command: executor only
 
 	ln      *network.Listener
 	events  chan network.Event
@@ -62,6 +68,7 @@ func New(cfg Config, log *slog.Logger) *Server {
 		cfg:       cfg,
 		log:       log,
 		registry:  command.Builtin(),
+		keyspace:  db.NewKeyspace(cfg.Databases),
 		events:    make(chan network.Event, 1024),
 		clients:   make(map[*network.Conn]*command.Client),
 		stop:      make(chan struct{}),

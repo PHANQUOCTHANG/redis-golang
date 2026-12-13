@@ -7,6 +7,8 @@ import "github.com/PHANQUOCTHANG/redis-golang/internal/resp"
 type Client struct {
 	ID   uint64
 	Name string
+	// DB is the index of the selected database (SELECT).
+	DB int
 
 	// Reply collects the replies of the batch being executed. The executor
 	// hands its bytes to the connection after the batch.

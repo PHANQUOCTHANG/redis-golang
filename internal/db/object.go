@@ -1,0 +1,52 @@
+package db
+
+// Type is the data type of a value. A key holds exactly one type.
+type Type uint8
+
+const (
+	TypeString Type = iota
+	TypeList
+	TypeSet
+	TypeZSet
+	TypeHash
+)
+
+// String returns the name TYPE replies with.
+func (t Type) String() string {
+	switch t {
+	case TypeString:
+		return "string"
+	case TypeList:
+		return "list"
+	case TypeSet:
+		return "set"
+	case TypeZSet:
+		return "zset"
+	case TypeHash:
+		return "hash"
+	}
+	return "unknown"
+}
+
+// Object is a value in the keyspace.
+type Object struct {
+	Type Type
+	// Value is []byte for strings; the other types come in phase 2.
+	Value any
+	// LRU is the last access time in seconds (24-bit wrap-around clock,
+	// as in Redis), used by OBJECT IDLETIME and LRU eviction (phase 5).
+	LRU uint32
+}
+
+// lruClockMask keeps the LRU clock to 24 bits like Redis' LRU_CLOCK.
+const lruClockMask = 1<<24 - 1
+
+// LRUClock converts a time in ms to the 24-bit LRU clock.
+func LRUClock(nowMs int64) uint32 { return uint32(nowMs/1000) & lruClockMask }
+
+// NewString returns a string object. It keeps b, which must not be modified
+// by the caller afterwards.
+func NewString(b []byte) *Object { return &Object{Type: TypeString, Value: b} }
+
+// Bytes returns the value of a string object.
+func (o *Object) Bytes() []byte { return o.Value.([]byte) }

@@ -1,6 +1,7 @@
 package command
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 
@@ -9,7 +10,7 @@ import (
 
 // run resolves and executes one command like the executor does, and returns
 // the decoded reply.
-func run(t *testing.T, r *Registry, c *Client, args ...string) string {
+func run(t *testing.T, r *Registry, c *Ctx, args ...string) string {
 	t.Helper()
 	c.Reply.Reset(0)
 	cmd, errMsg := r.Resolve(argv(args...))
@@ -53,12 +54,11 @@ func TestConnectionCommands(t *testing.T) {
 		{[]string{"HELLO", "2", "SETNAME", "a b"}, "-ERR Client names cannot contain spaces, newlines or special characters."},
 		{[]string{"COMMAND", "DOCS"}, "[]"},
 		{[]string{"COMMAND", "DOCS", "get"}, "[]"},
-		{[]string{"COMMAND", "COUNT"}, ":5"},
 		{[]string{"COMMAND", "COUNT", "x"}, "-ERR wrong number of arguments for 'command|count' command"},
 		{[]string{"COMMAND", "nope"}, "-ERR unknown subcommand 'nope'. Try COMMAND HELP."},
 	}
 	for _, tt := range tests {
-		c := NewClient(7)
+		c := newTestCtx(7)
 		if got := run(t, r, c, tt.args...); got != tt.want {
 			t.Errorf("%q\n got  %s\n want %s", tt.args, got, tt.want)
 		}
@@ -67,7 +67,7 @@ func TestConnectionCommands(t *testing.T) {
 
 func TestHelloSetName(t *testing.T) {
 	r := Builtin()
-	c := NewClient(1)
+	c := newTestCtx(1)
 	run(t, r, c, "HELLO", "2", "AUTH", "default", "x", "SETNAME", "worker-1")
 	if c.Name != "worker-1" {
 		t.Fatalf("name = %q", c.Name)
@@ -80,7 +80,7 @@ func TestHelloSetName(t *testing.T) {
 }
 
 func TestQuit(t *testing.T) {
-	c := NewClient(1)
+	c := newTestCtx(1)
 	if got := run(t, Builtin(), c, "QUIT"); got != "+OK" {
 		t.Fatalf("got %s", got)
 	}
@@ -91,7 +91,7 @@ func TestQuit(t *testing.T) {
 
 func TestCommandIntrospection(t *testing.T) {
 	r := Builtin()
-	c := NewClient(1)
+	c := newTestCtx(1)
 	tests := []struct {
 		args []string
 		want string
@@ -111,5 +111,31 @@ func TestCommandIntrospection(t *testing.T) {
 	got := run(t, r, c, "COMMAND")
 	if !strings.Contains(got, `"command|getkeys"`) || !strings.Contains(got, `"hello"`) {
 		t.Fatalf("COMMAND output incomplete: %s", got)
+	}
+}
+
+func TestSelect(t *testing.T) {
+	r := Builtin()
+	c := newTestCtx(1)
+	tests := []struct{ arg, want string }{
+		{"3", "+OK"}, {"15", "+OK"}, {"16", "-ERR DB index is out of range"},
+		{"-1", "-ERR DB index is out of range"}, {"x", "-ERR value is not an integer or out of range"},
+		{"01", "-ERR value is not an integer or out of range"},
+		{"99999999999", "-ERR value is out of range, value must between -2147483648 and 2147483647"},
+	}
+	for _, tt := range tests {
+		if got := run(t, r, c, "SELECT", tt.arg); got != tt.want {
+			t.Errorf("SELECT %s = %s, want %s", tt.arg, got, tt.want)
+		}
+	}
+	if c.Client.DB != 15 || c.DB.ID != 15 {
+		t.Fatalf("selected db = %d / %d, want 15", c.Client.DB, c.DB.ID)
+	}
+}
+
+func TestCommandCount(t *testing.T) {
+	r := Builtin()
+	if got, want := run(t, r, newTestCtx(1), "COMMAND", "COUNT"), ":"+strconv.Itoa(r.Len()); got != want {
+		t.Fatalf("got %s, want %s", got, want)
 	}
 }
