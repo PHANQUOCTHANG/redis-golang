@@ -46,11 +46,11 @@ jobs:
 
       - name: redis-cli ping
         run: |
-          out=$(docker run --rm --network host redis:7-alpine redis-cli -p 6380 ping)
+          out=$(docker run --rm --network host redis:7.4-alpine redis-cli -p 6380 ping)
           echo "$out"
           test "$out" = "PONG"
 
       - name: redis-benchmark ping with pipeline
         run: |
-          docker run --rm --network host redis:7-alpine \
+          docker run --rm --network host redis:7.4-alpine \
             redis-benchmark -p 6380 -t ping -n 200000 -c 50 -P 16 -q
