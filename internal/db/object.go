@@ -1,5 +1,7 @@
 package db
 
+import "github.com/PHANQUOCTHANG/redis-golang/internal/datastruct/quicklist"
+
 // Type is the data type of a value. A key holds exactly one type.
 type Type uint8
 
@@ -31,7 +33,9 @@ func (t Type) String() string {
 // Object is a value in the keyspace.
 type Object struct {
 	Type Type
-	// Value is []byte for strings; the other types come in phase 2.
+	// Value is []byte for strings, *quicklist.List for lists,
+	// map[string][]byte for hashes; the other
+	// types come later in phase 2.
 	Value any
 	// LRU is the last access time in seconds (24-bit wrap-around clock,
 	// as in Redis), used by OBJECT IDLETIME and LRU eviction (phase 5).
@@ -50,3 +54,15 @@ func NewString(b []byte) *Object { return &Object{Type: TypeString, Value: b} }
 
 // Bytes returns the value of a string object.
 func (o *Object) Bytes() []byte { return o.Value.([]byte) }
+
+// NewList returns a list object holding l.
+func NewList(l *quicklist.List) *Object { return &Object{Type: TypeList, Value: l} }
+
+// List returns the value of a list object.
+func (o *Object) List() *quicklist.List { return o.Value.(*quicklist.List) }
+
+// NewHash returns a hash object holding h (field → value).
+func NewHash(h map[string][]byte) *Object { return &Object{Type: TypeHash, Value: h} }
+
+// Hash returns the value of a hash object.
+func (o *Object) Hash() map[string][]byte { return o.Value.(map[string][]byte) }
