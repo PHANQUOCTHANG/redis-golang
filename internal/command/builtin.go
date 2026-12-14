@@ -8,5 +8,6 @@ func Builtin() *Registry {
 	registerString(r)
 	registerExpire(r)
 	registerKeys(r)
+	registerList(r)
 	return r
 }
