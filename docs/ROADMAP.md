@@ -82,7 +82,7 @@ Cột **Bài toán khó** là thứ cần hiểu sâu và là chất liệu đ�
 
 | ID | Feature | Nghiệp vụ chính | Bài toán khó | Kiểm chứng (DoD) | Giờ | Tuần | TT | Tham chiếu |
 |---|---|---|---|---|---|---|---|---|
-| F2.1 | List | `LPUSH/RPUSH(X)`, `LPOP/RPOP [count]`, `LRANGE`, `LINDEX`, `LSET`, `LINSERT`, `LREM`, `LTRIM`, `LPOS`, `LLEN`, `LMOVE` | Deque theo khối (quicklist) để push/pop 2 đầu O(1); chỉ số âm; **xoá key khi list rỗng** | Integration test + benchmark push/pop | 8 | W4 | ☐ | §4.4 |
+| F2.1 | List | `LPUSH/RPUSH(X)`, `LPOP/RPOP [count]`, `LRANGE`, `LINDEX`, `LSET`, `LINSERT`, `LREM`, `LTRIM`, `LPOS`, `LLEN`, `LMOVE` | Deque theo khối (quicklist) để push/pop 2 đầu O(1); chỉ số âm; **xoá key khi list rỗng** | Integration test + benchmark push/pop | 8 | W4 | ◐ | §4.4 |
 | F2.2 | Hash | `HSET` (trả số field **mới**), `HGET`, `HMGET`, `HDEL`, `HGETALL`, `HEXISTS`, `HLEN`, `HKEYS/HVALS`, `HSETNX`, `HINCRBY/HINCRBYFLOAT`, `HSTRLEN` | Xoá key khi hash rỗng | Integration test | 5 | W4 | ☐ | §4.4 |
 | F2.3 | Set | `SADD`, `SREM`, `SMEMBERS`, `SISMEMBER`, `SMISMEMBER`, `SCARD`, `SINTER/SUNION/SDIFF` (+`STORE`), `SPOP`, `SRANDMEMBER` (count âm = cho phép trùng), `SMOVE` | `SINTER` duyệt **từ tập nhỏ nhất** | Integration test | 6 | W4 | ☐ | §4.4 |
 | F2.4 | Skiplist | Tối đa 32 tầng, p = 0.25, **span** ở mỗi tầng; sắp theo score rồi member | Rank O(log N) nhờ span; cập nhật span khi insert/delete; update score tại chỗ | **Property test** so với slice đã sort (10⁵ thao tác ngẫu nhiên) | 10 | W5 | ☐ | §4.4 |
