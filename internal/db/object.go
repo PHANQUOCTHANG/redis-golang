@@ -33,7 +33,8 @@ func (t Type) String() string {
 // Object is a value in the keyspace.
 type Object struct {
 	Type Type
-	// Value is []byte for strings, *quicklist.List for lists; the other
+	// Value is []byte for strings, *quicklist.List for lists,
+	// map[string][]byte for hashes; the other
 	// types come later in phase 2.
 	Value any
 	// LRU is the last access time in seconds (24-bit wrap-around clock,
@@ -59,3 +60,9 @@ func NewList(l *quicklist.List) *Object { return &Object{Type: TypeList, Value: 
 
 // List returns the value of a list object.
 func (o *Object) List() *quicklist.List { return o.Value.(*quicklist.List) }
+
+// NewHash returns a hash object holding h (field → value).
+func NewHash(h map[string][]byte) *Object { return &Object{Type: TypeHash, Value: h} }
+
+// Hash returns the value of a hash object.
+func (o *Object) Hash() map[string][]byte { return o.Value.(map[string][]byte) }
