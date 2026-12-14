@@ -15,7 +15,7 @@ func init() {
 		"SRANDMEMBER s 1 2", "SRANDMEMBER s -9223372036854775808", "~sort SRANDMEMBER s 3",
 		"~sort SRANDMEMBER s 100", "~sort SRANDMEMBER s 9223372036854775807", "~any SRANDMEMBER s",
 		"~any SRANDMEMBER s 2", "~any SRANDMEMBER s -4", "SCARD s", "~any SPOP s", "SCARD s",
-		"~sort SPOP s 10", "EXISTS s", "SADD one x", "SPOP one", "EXISTS one", "SPOP", "SRANDMEMBER",
+		"~any SPOP s 10", "EXISTS s", "SADD one x", "SPOP one", "EXISTS one", "SPOP", "SRANDMEMBER",
 	)
 	add("smove",
 		"SADD src x y", "SMOVE src dst x", "SMOVE src dst nope", "SMOVE src src y", "SMOVE src src nope",
