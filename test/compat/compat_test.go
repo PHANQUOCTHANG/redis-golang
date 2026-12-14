@@ -30,6 +30,7 @@ import (
 // command, with optional prefixes:
 //
 //	~sort    compare array replies as sets (KEYS order is unspecified)
+//	~pairs   compare a flat field/value array as a set of pairs (HGETALL)
 //	~any     run, but do not compare (RANDOMKEY ...)
 //	~near=N  integer replies may differ by N (PTTL)
 //	~scan    run "SCAN 0 <args>" to the end on both, compare the sorted keys
@@ -94,6 +95,8 @@ func same(mode string, want, got resp.Value) bool {
 		return true
 	case mode == "sort":
 		return sortedString(want) == sortedString(got)
+	case mode == "pairs":
+		return sortedPairs(want) == sortedPairs(got)
 	case strings.HasPrefix(mode, "near="):
 		n, _ := strconv.ParseInt(strings.TrimPrefix(mode, "near="), 10, 64)
 		if want.Type == resp.Integer && got.Type == resp.Integer {
@@ -114,6 +117,19 @@ func sortedString(v resp.Value) string {
 	}
 	slices.Sort(elems)
 	return fmt.Sprint(elems)
+}
+
+// sortedPairs prints a flat [k1 v1 k2 v2 ...] array as its sorted pairs.
+func sortedPairs(v resp.Value) string {
+	if v.Type != resp.Array || len(v.Array)%2 != 0 {
+		return v.String()
+	}
+	pairs := make([]string, 0, len(v.Array)/2)
+	for i := 0; i < len(v.Array); i += 2 {
+		pairs = append(pairs, v.Array[i].String()+"="+v.Array[i+1].String())
+	}
+	slices.Sort(pairs)
+	return fmt.Sprint(pairs)
 }
 
 // scanAll iterates SCAN to the end and returns the sorted, de-duplicated keys.
