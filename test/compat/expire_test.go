@@ -3,7 +3,7 @@ package compat
 func init() {
 	add("ttl basics",
 		"TTL nokey", "PTTL nokey", "EXPIRETIME nokey", "PEXPIRETIME nokey", "SET k v", "TTL k", "PTTL k",
-		"EXPIRETIME k", "EXPIRE k 100", "TTL k", "~near=50 PTTL k", "PEXPIRE k 100500", "TTL k", "PEXPIRE k 100499", "TTL k",
+		"EXPIRETIME k", "EXPIRE k 100", "TTL k", "~near=50 PTTL k", "PEXPIRE k 100500", "~near=1 TTL k", "PEXPIRE k 100499", "TTL k",
 		"EXPIREAT k 4102444800", "EXPIRETIME k", "PEXPIRETIME k", "PEXPIREAT k 4102444800499", "EXPIRETIME k",
 		"PEXPIREAT k 4102444800500", "EXPIRETIME k", "PERSIST k", "PERSIST k", "TTL k", "PERSIST nokey",
 		"EXPIRE nokey 10", "TTL", "TTL a b", "EXPIRE k",
