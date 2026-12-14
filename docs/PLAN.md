@@ -41,7 +41,11 @@
 
 ### 1.2 Ngoài phạm vi (ghi rõ trong README)
 
-- Redis Cluster (16384 slot), Sentinel, Lua scripting, Streams, Modules, ACL đầy đủ.
+- Redis Cluster (16384 slot), Sentinel, Lua scripting / Functions, Streams, Modules, ACL đầy đủ (chỉ có `requirepass` với user `default`).
+- Các kiểu đặc biệt: Bitmap (`SETBIT`, `BITCOUNT`...), HyperLogLog, Geo.
+- `SORT`, `OBJECT`/`DEBUG` ngoài các subcommand nêu ở §4.6, `SWAPDB`, `MOVE`, `COPY`.
+- Keyspace notifications (`notify-keyspace-events`), client-side caching (`CLIENT TRACKING`).
+- Lan truyền `PUBLISH` sang replica; replica nhiều tầng (replica của replica); I/O threads.
 - Định dạng RDB tương thích byte-by-byte với Redis thật (để ở mục mở rộng).
 
 ### 1.3 Nguyên tắc (rút kinh nghiệm từ kafka-golang)
@@ -141,7 +145,7 @@ redis-golang/
 │   ├── command/
 │   │   ├── registry.go          # bảng lệnh: name, arity, flags, key spec, handler
 │   │   ├── connection.go        # PING ECHO SELECT AUTH HELLO QUIT RESET CLIENT
-│   │   ├── keys.go              # DEL EXISTS TYPE EXPIRE TTL PERSIST RENAME KEYS SCAN ...
+│   │   ├── keys.go              # DEL EXISTS TYPE EXPIRE TTL PERSIST RENAME KEYS SCAN OBJECT ...
 │   │   ├── string.go            # SET GET INCR APPEND GETRANGE MSET ...
 │   │   ├── list.go              # LPUSH RPOP LRANGE LINSERT LMOVE BLPOP ...
 │   │   ├── hash.go              # HSET HGET HGETALL HINCRBY HSCAN ...
@@ -149,7 +153,7 @@ redis-golang/
 │   │   ├── zset.go              # ZADD ZRANGE ZRANK ZSCORE ZRANGEBYSCORE ZSCAN ...
 │   │   ├── txn.go               # MULTI EXEC DISCARD WATCH UNWATCH
 │   │   ├── pubsub.go            # SUBSCRIBE PSUBSCRIBE PUBLISH PUBSUB ...
-│   │   ├── server.go            # INFO CONFIG DBSIZE FLUSHDB FLUSHALL SAVE BGSAVE ...
+│   │   ├── server.go            # INFO CONFIG DBSIZE FLUSHDB FLUSHALL SAVE BGSAVE MEMORY ...
 │   │   └── replication.go       # REPLICAOF REPLCONF PSYNC WAIT ROLE
 │   ├── db/
 │   │   ├── db.go                # Database: dict + expires; lookupRead/lookupWrite
@@ -193,6 +197,8 @@ redis-golang/
 │   ├── ARCHITECTURE.md
 │   └── BENCHMARK.md
 ├── redis.conf.example
+├── Dockerfile                   # build GOOS=linux cho crash test / benchmark
+├── docker-compose.yml           # server Go + redis:7 tham chiếu cùng một mạng
 ├── Makefile
 ├── .github/workflows/ci.yml     # vet, test -race, fuzz ngắn, integration
 ├── go.mod
@@ -254,16 +260,22 @@ Thứ tự kiểm tra trong `dispatch` (giống `processCommand` của Redis):
 
 1. Lệnh không tồn tại → `-ERR unknown command 'xxx', with args beginning with: ...`
 2. Sai số tham số → `-ERR wrong number of arguments for 'get' command`
-3. Chưa `AUTH` khi có `requirepass` → `-NOAUTH Authentication required.`
-4. Client đang ở chế độ subscribe (RESP2) mà gửi lệnh không cho phép → lỗi.
-5. Replica nhận lệnh ghi từ client thường → `-READONLY You can't write against a read only replica.`
-6. Hết bộ nhớ và lệnh có flag `DenyOOM` → chạy eviction; nếu vẫn không đủ → `-OOM command not allowed when used memory > 'maxmemory'.`
-7. Đang `MULTI` và lệnh không phải `EXEC/DISCARD/MULTI/WATCH` → xếp hàng, trả `+QUEUED`.
-8. Gọi handler, đo thời gian, propagate nếu dữ liệu thay đổi.
+3. Chưa `AUTH` khi có `requirepass` → `-NOAUTH Authentication required.` Trước khi xác thực **chỉ cho phép** `AUTH`, `HELLO`, `QUIT`, `RESET`.
+4. Server đang nạp AOF/RDB lúc khởi động và lệnh không có flag `Loading` → `-LOADING Redis is loading the dataset in memory`. Chỉ các lệnh như `PING`, `INFO`, `QUIT`, `SHUTDOWN` được chạy trong lúc này.
+5. Client đang ở chế độ subscribe (RESP2) mà gửi lệnh không cho phép → lỗi.
+6. Replica nhận lệnh ghi từ client thường → `-READONLY You can't write against a read only replica.`
+7. Hết bộ nhớ và lệnh có flag `DenyOOM` → chạy eviction; nếu vẫn không đủ → `-OOM command not allowed when used memory > 'maxmemory'.`
+8. Đang `MULTI` và lệnh không phải `EXEC/DISCARD/MULTI/WATCH` → xếp hàng, trả `+QUEUED`.
+9. Gọi handler, đo thời gian, propagate nếu dữ liệu thay đổi.
+
+**Thời gian logic**: executor đọc đồng hồ **một lần trước mỗi lệnh** (với `MULTI/EXEC` là một lần cho cả khối) rồi dùng giá trị đó cho mọi phép kiểm tra hết hạn trong lệnh. Nhờ vậy một key không thể "vừa còn vừa hết hạn" trong cùng một lệnh hay transaction (giống `server.mstime` của Redis). Các hàm của `db` nhận thời gian qua tham số, không tự gọi `time.Now()`, nên test được bằng đồng hồ giả.
 
 **Lệnh "bắt tay" mà client thật gửi khi kết nối** (phải xử lý, nếu không client sẽ chạy lỗi hoặc rơi về chế độ khác):
-- `go-redis` v9 gửi `HELLO 3` (nếu bị lỗi thì tự quay về RESP2) và `CLIENT SETINFO` (bỏ qua lỗi).
+- `go-redis` v9 gửi `HELLO 3 [AUTH <user> <pass>] [SETNAME <name>]` (nếu bị lỗi thì tự quay về RESP2 và gửi `AUTH` riêng) và `CLIENT SETINFO` (bỏ qua lỗi).
+  - Trước giai đoạn có RESP3: trả lỗi cho `HELLO` để client tự quay về.
+  - Từ khi có RESP3: `HELLO` phải xử lý đủ cả `AUTH` và `SETNAME`. Sai mật khẩu → `-WRONGPASS invalid username-password pair or user is disabled.` Phiên bản giao thức không hỗ trợ → `-NOPROTO`.
 - `redis-cli` 7+ gửi `COMMAND DOCS` để hiện gợi ý; trả mảng rỗng là đủ.
+- `RESET`: thoát `MULTI`, bỏ `WATCH`, huỷ mọi subscription, về DB 0, về RESP2, huỷ xác thực (nếu có `requirepass`), trả `+RESET`.
 
 ### 4.3 Keyspace và database
 
@@ -317,6 +329,14 @@ Thứ tự kiểm tra trong `dispatch` (giống `processCommand` của Redis):
 - Các policy: `noeviction` (mặc định), `allkeys-lru`, `volatile-lru`, `allkeys-lfu`, `volatile-lfu`, `allkeys-random`, `volatile-random`, `volatile-ttl`.
 - LRU/LFU **xấp xỉ bằng lấy mẫu** (`maxmemory-samples 5`) kèm một eviction pool nhỏ, giống Redis, không duy trì danh sách LRU toàn cục.
 - LFU: bộ đếm logarit 8 bit, giảm dần theo thời gian (`lfu-log-factor`, `lfu-decay-time`).
+- **Hệ quả của một lần eviction** (giống hệt khi key hết hạn):
+  - Propagate `DEL k` sang AOF và replica (xem §4.10).
+  - Chạm WATCH: client nào đang `WATCH k` sẽ bị đánh dấu dirty.
+  - Tăng `evicted_keys` trong `INFO stats`.
+- **Replica không tự eviction** (`replica-ignore-maxmemory yes`, mặc định của Redis): replica chỉ xoá key khi nhận `DEL` từ master, nếu không dữ liệu hai bên sẽ lệch.
+- **Lệnh để kiểm chứng** (chỉ làm các subcommand này):
+  - `OBJECT ENCODING k`, `OBJECT IDLETIME k` (chế độ LRU), `OBJECT FREQ k` (chế độ LFU; nếu không ở chế độ LFU thì báo lỗi như Redis).
+  - `MEMORY USAGE k`: trả số byte ước lượng của key, dùng chung hàm ước lượng ở trên.
 
 ### 4.7 Transaction
 
@@ -356,18 +376,34 @@ Nguyên tắc: **ghi lại hiệu ứng có tính tất định, không ghi lạ
 | `SPOP s` | `SREM s <phần tử đã lấy>` |
 | `BLPOP` | `LPOP` |
 | Key hết hạn | `DEL k` |
+| Key bị eviction (maxmemory) | `DEL k` |
 | Lệnh ghi không làm thay đổi dữ liệu | không propagate |
 
 Nếu không làm vậy, việc replay AOF hoặc chạy trên replica sẽ cho **kết quả khác master**.
+
+**Chèn `SELECT` khi đổi database.** Luồng propagate là **một luồng duy nhất** cho cả 16 DB, nên nó phải tự nhớ "DB cuối cùng đã ghi ra". Khi lệnh tiếp theo thuộc DB khác, chèn thêm `SELECT <n>` vào trước:
+
+```
+client A (DB 0): SET a 1      →  SELECT 0, SET a 1
+client B (DB 3): SET b 2      →  SELECT 3, SET b 2
+client A (DB 0): SET c 3      →  SELECT 0, SET c 3
+```
+
+- AOF và replication **theo dõi riêng** DB cuối cùng của mình. Khi mở file AOF incr mới, khi bắt đầu rewrite, khi replica mới kết nối hoặc sau full sync, đặt lại thành "chưa biết" để lệnh đầu tiên luôn có `SELECT`.
+- Lệnh `SELECT` của client **không** được propagate; chỉ có `SELECT` do luồng propagate tự chèn.
+- Key bị xoá do hết hạn hoặc eviction cũng phải có `SELECT` đúng DB của key đó.
+- Thiếu bước này thì khi replay AOF hoặc trên replica, mọi lệnh đều rơi vào DB 0.
 
 ### 4.11 AOF (Append-Only File)
 
 - Mỗi lệnh ghi (sau khi propagate) được encode RESP và nối vào buffer, flush xuống file trước khi trả reply hoặc trong cron.
 - Chính sách `appendfsync`:
-  - `always`: fsync trước khi trả lời client. An toàn nhất nhưng chậm.
+  - `always`: fsync trước khi trả lời client. An toàn nhất nhưng chậm. Dùng **group commit** như Redis (`beforeSleep`): executor xử lý xong cả batch lệnh, ghi AOF, fsync **một lần**, rồi mới giao reply của cả batch cho writer goroutine. Nếu fsync từng lệnh thì throughput bị giới hạn ở khoảng 1 lệnh / 1 lần fsync. Reply của lệnh ghi **tuyệt đối không** được gửi ra socket trước khi fsync xong, vì đó là điều crash test ở giai đoạn 3 kiểm tra.
   - `everysec` (mặc định): worker nền fsync mỗi giây; mất tối đa khoảng 1–2 giây dữ liệu.
   - `no`: để hệ điều hành tự flush.
 - **Khởi động**: replay qua cùng đường `dispatch` với một "fake client". Nếu đuôi file bị cụt (do crash) và `aof-load-truncated yes` thì cắt phần hỏng, ghi log cảnh báo và tiếp tục chạy.
+  - Trong lúc nạp (AOF hoặc RDB), server **vẫn nhận kết nối** nhưng trả `-LOADING` cho phần lớn lệnh (xem §4.2). `INFO persistence` báo `loading:1`. Executor nạp theo từng khối và xen kẽ phục vụ client, để kết nối mới không bị treo.
+  - Lệnh replay **không** được propagate ngược lại vào AOF.
 - **Rewrite (`BGREWRITEAOF`)**, cấu trúc multi-part như Redis 7:
   ```
   appendonlydir/
@@ -406,7 +442,8 @@ replica → PSYNC <replid> <offset>  (lần đầu: PSYNC ? -1)
 
 **Giữ đồng bộ:**
 - Replica gửi `REPLCONF ACK <offset>` mỗi giây; master biết từng replica đang ở đâu.
-- `WAIT numreplicas timeout`: chặn client cho đến khi đủ số replica ACK offset hiện tại.
+- `WAIT numreplicas timeout`: chặn client cho đến khi đủ số replica ACK offset hiện tại. Khi có client đang chờ `WAIT`, master gửi `REPLCONF GETACK *` cho các replica (một lần mỗi vòng lặp executor), để không phải chờ đến lần ACK định kỳ tiếp theo. `WAIT` chỉ giảm khả năng mất dữ liệu, **không** biến Redis thành hệ nhất quán mạnh (strong consistency).
+- Hết hạn và eviction **chỉ do master quyết định**: replica không tự xoá key (xem §4.5, §4.6), chỉ xoá khi nhận `DEL` trong luồng lệnh.
 - Replica mặc định read-only; `ROLE` và `INFO replication` hiển thị trạng thái.
 - `REPLICAOF NO ONE` để chuyển replica thành master.
 
@@ -423,7 +460,9 @@ replica → PSYNC <replid> <offset>  (lần đầu: PSYNC ? -1)
 
 ## 5. Lộ trình theo giai đoạn
 
-Ước lượng cho một người làm bán thời gian (~15–20 giờ/tuần). Mỗi giai đoạn có **tiêu chí hoàn thành (DoD)** rõ ràng.
+Ước lượng cho một người làm bán thời gian (~17 giờ/tuần). Mỗi giai đoạn có **tiêu chí hoàn thành (DoD)** rõ ràng. Số tuần dưới đây khớp với ROADMAP.md.
+
+> Bảng chi tiết theo từng feature, có ngày cụ thể và trạng thái: xem [ROADMAP.md](ROADMAP.md).
 
 ### Giai đoạn 0: Nền móng (1 tuần)
 - Khởi tạo `go.mod`, Makefile, CI (`go vet`, `go test -race`).
@@ -431,40 +470,43 @@ replica → PSYNC <replid> <offset>  (lần đầu: PSYNC ? -1)
 - `network` + `core` executor tối giản, `PING`, `ECHO`, `QUIT`, `COMMAND DOCS` (rỗng), `HELLO` (trả lỗi để client dùng RESP2).
 - **DoD**: `redis-cli -p 6380 ping` → `PONG`; `redis-benchmark -t ping -P 16` chạy ổn; fuzz 1 phút không panic.
 
-### Giai đoạn 1: Keyspace + String + TTL (1–2 tuần)
+### Giai đoạn 1: Keyspace + String + TTL (2 tuần)
 - Bảng lệnh có arity/flags; thông báo lỗi chuẩn.
-- `db` với 16 DB, `SELECT`, lazy expire + active expire cycle.
+- `db` với 16 DB, `SELECT`, lazy expire + active expire cycle, thời gian logic cố định trong mỗi lệnh (§4.2).
+- Keyspace đi qua **một interface nhỏ** (`Get/Set/Delete/Len/Scan/RandomKey`): giai đoạn này dùng `map` của Go, giai đoạn 2 thay bằng dict tự cài mà không phải sửa handler.
+- Dựng **bản đầu của test so sánh chéo** với container `redis:7` (cùng chuỗi lệnh, so từng reply). Mỗi lệnh mới từ đây trở đi đều được thêm vào bộ so sánh.
 - String: `SET` (EX/PX/EXAT/PXAT/NX/XX/KEEPTTL/GET), `GET`, `GETDEL`, `GETEX`, `MSET`, `MGET`, `SETNX`, `INCR/DECR/INCRBY/INCRBYFLOAT`, `APPEND`, `STRLEN`, `GETRANGE`, `SETRANGE`.
 - Keys: `DEL`, `UNLINK`, `EXISTS`, `TYPE`, `EXPIRE*`, `TTL/PTTL`, `PERSIST`, `RENAME/RENAMENX`, `KEYS`, `SCAN` (bản MVP), `DBSIZE`, `FLUSHDB/FLUSHALL`, `RANDOMKEY`.
 - **DoD**: bộ integration test `go-redis` cho tất cả các lệnh trên đều pass; key hết hạn không bị lộ ra khi đọc; active expire xoá được 1 triệu key có TTL ngắn mà không gây giật.
 
-### Giai đoạn 2: Các kiểu dữ liệu (2–3 tuần)
+### Giai đoạn 2: Các kiểu dữ liệu (3 tuần)
 - List, Hash, Set, rồi **Sorted Set với skiplist tự cài** (có test xác suất và test so sánh rank với cách sắp xếp đơn giản).
 - `HSCAN/SSCAN/ZSCAN`; container rỗng thì tự xoá key; `WRONGTYPE` đúng chỗ.
 - Tự cài `dict` với cursor đảo bit cho `SCAN` (thay bản MVP).
 - **DoD**: test bảo đảm SCAN không bỏ sót key trong lúc thêm/xoá đồng thời; benchmark `ZADD`/`ZRANGE` với 1 triệu phần tử.
 
-### Giai đoạn 3: Persistence (2 tuần)
-- Hạ tầng propagate (bảng mục 4.10).
-- AOF: ghi, 3 chế độ fsync, replay, xử lý đuôi bị cụt, `BGREWRITEAOF` multi-part.
+### Giai đoạn 3: Persistence (2 tuần, chia đôi bởi tuần nghỉ Tết)
+- Hạ tầng propagate (bảng mục 4.10), **kể cả tự chèn `SELECT` khi đổi DB**.
+- AOF: ghi, 3 chế độ fsync (`always` dùng group commit), replay, xử lý đuôi bị cụt, trạng thái `-LOADING`, `BGREWRITEAOF` multi-part.
 - RDB: `SAVE`, `BGSAVE`, điều kiện `save`, checksum, ghi file atomic.
 - `SHUTDOWN` an toàn.
-- **DoD**: `scripts/crash_test.sh` chạy `kill -9` giữa lúc ghi liên tục 100 lần; sau khi khởi động lại dữ liệu nhất quán (với `always` thì không mất lệnh nào đã được trả OK).
+- **DoD**: `scripts/crash_test.sh` chạy `kill -9` (trong container Linux) giữa lúc ghi liên tục 100 lần; sau khi khởi động lại dữ liệu nhất quán (với `always` thì không mất lệnh nào đã được trả OK). Test ghi xen kẽ vào nhiều DB rồi replay AOF: từng DB khớp đúng.
 
 ### Giai đoạn 4: Transaction, Pub/Sub, Blocking (2 tuần)
 - `MULTI/EXEC/DISCARD/WATCH/UNWATCH` theo đúng mục 4.7.
 - Pub/Sub kèm giới hạn output buffer.
 - `BLPOP/BRPOP/BLMOVE` với timeout heap.
-- RESP3 qua `HELLO 3` (map, push, double, null).
+- RESP3 qua `HELLO 3` (map, push, double, null), `HELLO` xử lý đủ `AUTH` và `SETNAME`.
+- `RESET`.
 - **DoD**: test đồng thời (nhiều goroutine `go-redis`) với `-race`: WATCH phát hiện xung đột; BLPOP phục vụ đúng FIFO; subscriber chậm bị ngắt mà server không bị ảnh hưởng.
 
-### Giai đoạn 5: Bộ nhớ và vận hành (1 tuần)
-- Ước lượng bộ nhớ, `maxmemory` + các policy eviction (LRU/LFU lấy mẫu).
-- `INFO`, `CONFIG GET/SET`, file config, `CLIENT *`, `SLOWLOG`, `requirepass/AUTH`, `maxclients`, `timeout`.
-- **DoD**: chạy ghi liên tục với `maxmemory 100mb` + `allkeys-lru`: bộ nhớ ổn định quanh giới hạn, key ít dùng bị loại trước.
+### Giai đoạn 5: Bộ nhớ và vận hành (2 tuần)
+- Ước lượng bộ nhớ, `MEMORY USAGE`, `maxmemory` + các policy eviction (LRU/LFU lấy mẫu); eviction propagate `DEL` và chạm WATCH; `OBJECT ENCODING/IDLETIME/FREQ`.
+- `INFO`, `CONFIG GET/SET`, file config, `CLIENT *`, `SLOWLOG`, `requirepass/AUTH` (trước khi xác thực chỉ cho `AUTH/HELLO/QUIT/RESET`), `maxclients`, `timeout`.
+- **DoD**: chạy ghi liên tục với `maxmemory 100mb` + `allkeys-lru`: bộ nhớ ổn định quanh giới hạn, key ít dùng bị loại trước; AOF sau khi replay khớp với dữ liệu thật (key bị loại không "sống lại").
 
-### Giai đoạn 6: Replication (2–3 tuần)
-- Handshake, full sync, stream lệnh, backlog + partial resync, `REPLCONF ACK`, `WAIT`, `ROLE`, `REPLICAOF NO ONE`.
+### Giai đoạn 6: Replication (3 tuần)
+- Handshake, full sync, stream lệnh, backlog + partial resync, `REPLCONF ACK/GETACK`, `WAIT`, `ROLE`, `REPLICAOF NO ONE`; replica không tự xoá key khi hết hạn hay eviction.
 - **DoD**: chạy 1 master + 2 replica; ghi 1 triệu key trên master, replica khớp 100% (so sánh `DBSIZE` và checksum dữ liệu); ngắt mạng replica 5 giây rồi nối lại → `+CONTINUE` chứ không full sync lại.
 
 ### Giai đoạn 7: Hoàn thiện (1 tuần)
@@ -472,7 +514,7 @@ replica → PSYNC <replid> <offset>  (lần đầu: PSYNC ? -1)
 - `ARCHITECTURE.md` có sơ đồ; README liệt kê **chính xác** các lệnh được hỗ trợ.
 - Dọn code, xem lại coverage, kiểm tra goroutine leak.
 
-**Tổng**: khoảng 12–15 tuần. Nếu thiếu thời gian, **dừng sau giai đoạn 5 vẫn là một dự án hoàn chỉnh**; replication là phần cộng thêm.
+**Tổng**: 16 tuần làm việc (khoảng 280 giờ), cộng 1 tuần nghỉ Tết và 1 tuần dự phòng, thành 18 tuần theo lịch: 14/12/2026 – 18/04/2027. Nếu thiếu thời gian, **dừng sau giai đoạn 5 vẫn là một dự án hoàn chỉnh**; replication là phần cộng thêm.
 
 ---
 
@@ -490,6 +532,9 @@ replica → PSYNC <replid> <offset>  (lần đầu: PSYNC ? -1)
 | Mở rộng | test suite TCL chính thức của Redis | Chạy một tập con (`unit/type/string`, `unit/expire`...) |
 
 CI chạy: vet → unit + race → fuzz ngắn (30 giây) → integration → so sánh chéo với container `redis:7`.
+Bước so sánh chéo có mặt **từ giai đoạn 1** (không để dồn về cuối). Mỗi lệnh mới hoàn thành phải được thêm vào bộ so sánh.
+
+Các phần phụ thuộc hệ điều hành (crash `kill -9`, `fsync`, `rename`, tín hiệu SIGTERM) phải được test **trên Linux**, trong CI hoặc container Docker. Kết quả chạy trên Windows không được tính là bằng chứng.
 
 ---
 
@@ -514,11 +559,22 @@ CI chạy: vet → unit + race → fuzz ngắn (30 giây) → integration → so
 
 ## 8. Môi trường phát triển (Windows)
 
-- Go ≥ 1.22.
-- Redis không có bản chính thức cho Windows. Để có `redis-cli`, `redis-benchmark` và Redis thật để so sánh:
-  - **WSL2** (khuyên dùng): `sudo apt install redis-tools redis-server`. Từ WSL kết nối tới server Go chạy trên Windows qua IP host, hoặc build và chạy server Go ngay trong WSL.
-  - Hoặc **Docker**: `docker run --rm -it redis:7 redis-cli -h host.docker.internal -p 6380`.
-- `kill -9` và crash test nên chạy trong WSL/Linux. CI chạy Linux.
+Máy phát triển hiện tại (kiểm tra ngày 13/12/2026): Go 1.27.3, Docker Desktop 28.4 (engine Linux), đã có image `redis:7-alpine`. WSL **chỉ có** distro `docker-desktop`, chưa có Ubuntu. Chưa cài `redis-cli`.
+
+- `go.mod` khai báo `go 1.26` (yêu cầu của `go-redis` v9 mới nhất, chỉ dùng trong test; máy dev dùng 1.27.3; CI dùng phiên bản ổn định mới nhất).
+- Redis không có bản chính thức cho Windows. **Docker là con đường chính** để có `redis-cli`, `redis-benchmark` và Redis thật để so sánh:
+  ```bash
+  # redis-cli / redis-benchmark nối vào server Go đang chạy trên Windows
+  docker run --rm -it redis:7-alpine redis-cli -h host.docker.internal -p 6380
+  # Redis thật để so sánh chéo
+  docker run -d --name redis-ref -p 6379:6379 redis:7-alpine
+  ```
+- Tuỳ chọn: cài thêm Ubuntu cho WSL2 (`wsl --install -d Ubuntu`) nếu muốn có shell Linux đầy đủ.
+- **Hành vi Windows khác Linux, cần lưu ý:**
+  - Windows **khoá file đang mở**: không xoá hoặc đổi tên được file AOF/RDB khi còn handle trỏ tới. Luôn `Close()` trước khi `Remove`/`Rename`.
+  - Không có SIGTERM thật; trên Windows chỉ bắt được `os.Interrupt` (Ctrl+C). Code xử lý cả hai, nhưng test shutdown chạy trên Linux.
+  - Ngữ nghĩa `fsync`/`rename` khác POSIX. Mọi bằng chứng về độ bền dữ liệu chỉ lấy từ Linux (xem §6).
+- **Crash test và benchmark chạy hoàn toàn trong container Linux**: build server Go cho `GOOS=linux`, chạy cùng mạng Docker với Redis thật. Không benchmark xuyên từ container sang Windows host vì lớp mạng của Docker Desktop làm sai số liệu.
 - Port mặc định đề xuất là **6380** để không đụng Redis thật ở 6379.
 
 ---
@@ -533,6 +589,9 @@ CI chạy: vet → unit + race → fuzz ngắn (30 giây) → integration → so
 | GC pause với dataset lớn | Hạn chế con trỏ (dùng `[]byte`, tránh `*node` lồng nhau ở mức có thể), chỉnh `GOGC` | Code phức tạp hơn ở các cấu trúc nóng |
 | SCAN trên map Go | Tự cài dict | Thêm khối lượng code đáng kể; bù lại đúng đảm bảo của Redis |
 | Định dạng RDB | Định dạng riêng có checksum | Không nạp được dump của Redis thật (để ở mục mở rộng) |
+| fsync `always` trong executor đơn | Group commit: một lần fsync cho mỗi batch lệnh | Reply bị giữ lại đến khi fsync xong, nên latency tăng; bù lại throughput không bị giới hạn ở 1 lệnh / 1 lần fsync |
+| Một luồng propagate cho 16 DB | Tự chèn `SELECT` khi đổi DB | Phải theo dõi riêng DB cuối cùng cho AOF và cho từng replica |
+| Phát triển trên Windows | Code trên Windows, kiểm chứng độ bền và hiệu năng trên Linux (Docker, CI) | Thêm bước build `GOOS=linux`; bù lại số liệu đáng tin |
 | Phạm vi phình to | Mỗi giai đoạn có DoD; dừng sau giai đoạn 5 vẫn là dự án hoàn chỉnh | Phải kỷ luật, không làm dở dang nhiều thứ cùng lúc |
 
 ---
