@@ -71,3 +71,44 @@ docker compose run --rm cli sh /scripts/bench_datatypes.sh
 4. **Dict tự cài GET chậm hơn `map` ~2 lần** (chain bằng con trỏ → cache miss; `map` của Go 1.24+ là Swiss table). Đây là đánh đổi có chủ đích: đổi lại có **rehash dần** (không lệnh nào phải chờ copy cả bảng), **cursor SCAN không trạng thái** và **lấy mẫu ngẫu nhiên không lệch** cho active expire. Ở mức server, 100 ns chênh lệch không nhìn thấy được trong ~20 µs mỗi request.
 
 **Việc tiếp theo (F7.2):** profile CPU bằng `pprof` để biết chính xác 20 µs mỗi request đi đâu (syscall, chuyển goroutine qua channel, cấp phát khi parse), rồi tối ưu và đo lại.
+
+## Giai đoạn 3: Persistence (16/12/2026)
+
+### AOF: thông lượng theo chế độ fsync
+
+**Cách chạy** (script: [scripts/bench_aof.sh](../scripts/bench_aof.sh)): `sh scripts/bench_aof.sh`. Server Go và Redis 7.4 chạy trong container Linux, cùng mạng Docker, cùng ổ đĩa. 50 client, 100 000 request mỗi test, không pipeline, 3 vòng, lấy **trung vị**.
+
+| Chế độ | Test | Go | Redis 7.4 | Go / Redis |
+|---|---|---:|---:|---:|
+| AOF tắt | SET | 21 645 | 29 420 | 74% |
+| AOF tắt | INCR | 21 101 | 31 857 | 66% |
+| `everysec` | SET | 29 568 | 34 364 | 86% |
+| `everysec` | INCR | 19 619 | 40 257 | 49% |
+| `always` | SET | 3 785 | 4 363 | 87% |
+| `always` | INCR | 3 917 | 5 077 | 77% |
+
+- **`everysec` gần như không tốn gì so với tắt AOF**: ghi vào page cache là rẻ, fsync chạy ở goroutine nền mỗi giây. Độ nhiễu giữa các vòng (±30%) lớn hơn chênh lệch giữa hai chế độ.
+- **`always` chậm ~6 lần ở cả hai server**: mỗi vòng lặp phải chờ một lần fsync (~10 ms trên ổ ảo của Docker Desktop), p50 của Go là 10–12 ms, Redis 9–10 ms. Con số không rơi xuống ~100 req/s (một fsync mỗi lệnh) là nhờ **group commit**: lệnh của 50 client đến trong cùng một vòng được ghi rồi fsync **một lần**, sau đó mới trả reply.
+- Test đơn vị `TestGroupCommit` (Windows): 4 000 lệnh ghi từ 50 client chỉ cần **29 lần fsync**, trung bình ~138 lệnh mỗi fsync.
+
+### Thời gian dừng khi chụp snapshot (BGSAVE / BGREWRITEAOF)
+
+Không có `fork()`, nên executor phải **sao chép keyspace thành các slice phẳng** trước khi goroutine nền ghi file. Trong lúc sao chép, server không xử lý lệnh nào. Đo bằng `go test -bench Snapshot ./internal/db/` trong container Linux:
+
+| Dataset | Thời gian dừng | Bộ nhớ cấp phát | Số lần cấp phát |
+|---|---:|---:|---:|
+| 1 000 000 key string | 244 ms | 72 MB | 5 |
+| 1 sorted set 1 000 000 member | 38 ms | 24 MB | 7 |
+
+Bản đầu tiên mất 762 ms và 2 triệu lần cấp phát cho 1M key (tạo `string` cho mỗi key để tra TTL, copy giá trị). Sửa: chỉ tra TTL khi DB có key hết hạn, và **dùng chung byte của giá trị string** thay vì copy (an toàn vì SETRANGE/APPEND đã đổi sang copy-on-write). Redis dùng `fork()` nên chỉ dừng vài ms để sao chép page table; đây là đánh đổi lớn nhất của bản Go, ghi rõ trong báo cáo.
+
+### Crash test (kill -9)
+
+**Cách chạy:** `make crash` hoặc `sh scripts/crash_test.sh [rounds] [fsync]` (Linux chạy trực tiếp, máy khác chạy trong Docker). Mỗi vòng: nhiều client ghi liên tục (RPUSH, INCR, INCRBYFLOAT trên 16 DB), giữa chừng **kill -9** server, có vòng xen BGREWRITEAOF, rồi khởi động lại và kiểm tra: mọi lệnh **đã được trả OK đều còn**, và giá trị không vượt quá số lệnh đã gửi.
+
+| Chế độ | Số vòng | Lệnh đã ack | Mất | Lệnh in-flight vẫn được lưu |
+|---|---:|---:|---:|---:|
+| `always` (+ 1 vòng SIGTERM) | 100 | 17 045 | **0** | 396 |
+| `everysec` | 30 | 77 655 | **0** | 8 |
+
+`everysec` không mất gì vì kill -9 chỉ giết tiến trình, **page cache của kernel vẫn còn**. Muốn thấy khác biệt giữa `always` và `everysec` phải mô phỏng mất điện (tắt VM), việc này crash test không làm. CI chạy job `crash` với `always` 100 vòng và `everysec` 20 vòng.

@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -135,11 +136,44 @@ func Open(cfg Config, m *Manifest) (*AOF, error) {
 			return nil, err
 		}
 		a.f = f
+		a.removeOrphans()
 	}
 	a.size = a.diskSize()
 	a.baseSize = a.size
 	go a.syncLoop()
 	return a, nil
+}
+
+// removeOrphans deletes the files a crash left behind: temporary files and
+// bases or incr files that no manifest lists (a rewrite killed before its
+// manifest swap). The manifest is the only source of truth, and nothing
+// else writes in the directory at startup.
+func (a *AOF) removeOrphans() {
+	keep := map[string]bool{manifestName(a.cfg.Prefix): true}
+	for _, f := range a.m.Incrs {
+		keep[f.Name] = true
+	}
+	for _, f := range a.m.History {
+		keep[f.Name] = true
+	}
+	if a.m.Base != nil {
+		keep[a.m.Base.Name] = true
+	}
+	entries, err := os.ReadDir(a.cfg.Dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		name := e.Name()
+		ours := strings.HasPrefix(name, "temp-") || strings.HasPrefix(name, a.cfg.Prefix+".")
+		if e.IsDir() || keep[name] || !ours {
+			continue
+		}
+		if err := os.Remove(filepath.Join(a.cfg.Dir, name)); err == nil {
+			a.cfg.Logger.Info("removed a file left by an interrupted AOF operation", "file", name)
+		}
+	}
+	a.deleteHistory()
 }
 
 func openAppend(path string) (*os.File, error) {

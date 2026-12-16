@@ -220,3 +220,32 @@ func TestReaderRejectsGarbage(t *testing.T) {
 		t.Fatalf("err %v, want a format error", err)
 	}
 }
+
+func TestOpenRemovesOrphanFiles(t *testing.T) {
+	dir := t.TempDir()
+	cfg := Config{Dir: dir, Prefix: "appendonly.aof", Fsync: FsyncNo, Logger: quiet()}
+	a, err := Open(cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.Close()
+	// What a rewrite killed at various points leaves behind.
+	for _, name := range []string{"temp-appendonly.aof.2.base.rdb", "appendonly.aof.2.base.rdb", "unrelated.txt"} {
+		os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o644)
+	}
+	m, _, _ := ReadManifest(cfg)
+	a, err = Open(cfg, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.Close()
+	entries, _ := os.ReadDir(dir)
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	want := "appendonly.aof.1.incr.aof appendonly.aof.manifest unrelated.txt"
+	if strings.Join(names, " ") != want {
+		t.Fatalf("files: %v, want %s", names, want)
+	}
+}

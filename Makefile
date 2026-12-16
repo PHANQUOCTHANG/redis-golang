@@ -3,7 +3,7 @@ BIN       := bin/redis-server
 PKG       := ./...
 FUZZTIME  ?= 30s
 
-.PHONY: all build build-linux run test race fuzz bench bench-datatypes vet fmt compat docker-up docker-down clean
+.PHONY: all build build-linux run test race fuzz bench bench-datatypes crash vet fmt compat docker-up docker-down clean
 
 all: vet test
 
@@ -40,6 +40,11 @@ bench:
 bench-datatypes:
 	docker compose up -d --build
 	docker compose run --rm -T cli sh /scripts/bench_datatypes.sh
+
+# kill -9 the server while clients write, 100 times; no acknowledged write
+# may be lost. Runs in a Linux container when not on Linux.
+crash:
+	sh scripts/crash_test.sh
 
 vet:
 	$(GO) vet $(PKG)
