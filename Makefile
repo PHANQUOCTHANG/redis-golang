@@ -3,7 +3,7 @@ BIN       := bin/redis-server
 PKG       := ./...
 FUZZTIME  ?= 30s
 
-.PHONY: all build build-linux run test race fuzz bench vet fmt compat docker-up docker-down clean
+.PHONY: all build build-linux run test race fuzz bench bench-datatypes vet fmt compat docker-up docker-down clean
 
 all: vet test
 
@@ -35,6 +35,11 @@ compat:
 
 bench:
 	$(GO) test -run '^$$' -bench . -benchmem $(PKG)
+
+# Data type benchmark: Go server vs Redis 7.4 in Docker (see docs/BENCHMARK.md).
+bench-datatypes:
+	docker compose up -d --build
+	docker compose run --rm -T cli sh /scripts/bench_datatypes.sh
 
 vet:
 	$(GO) vet $(PKG)
