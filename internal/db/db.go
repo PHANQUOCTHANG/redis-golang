@@ -22,15 +22,17 @@ type DB struct {
 	ID      int
 	dict    Table[*Object]
 	expires Table[int64] // key → absolute expire time, unix ms
+	ks      *Keyspace
 	stats   *Stats
 }
 
-func newDB(id int, stats *Stats) *DB {
+func newDB(id int, ks *Keyspace) *DB {
 	return &DB{
 		ID:      id,
 		dict:    newTable[*Object](),
 		expires: newTable[int64](),
-		stats:   stats,
+		ks:      ks,
+		stats:   &ks.Stats,
 	}
 }
 
@@ -86,7 +88,14 @@ func (d *DB) lookup(key []byte, now int64) *Object {
 
 // expireIfNeeded deletes key if its time has passed (lazy expiration) and
 // reports whether it did. A key expires once now is past its expire time.
+//
+// The deletion is reported to the expire hook, which propagates it as a
+// DEL: a replayed AOF or a replica must not depend on its own clock.
+// While the dataset is loading nothing expires (see Keyspace.Loading).
 func (d *DB) expireIfNeeded(key []byte, now int64) bool {
+	if d.ks.Loading {
+		return false
+	}
 	when, ok := d.expires.Get(key)
 	if !ok || now <= when {
 		return false
@@ -94,12 +103,18 @@ func (d *DB) expireIfNeeded(key []byte, now int64) bool {
 	d.dict.Delete(key)
 	d.expires.Delete(key)
 	d.stats.ExpiredKeys++
+	if d.ks.onExpire != nil {
+		d.ks.onExpire(d.ID, key)
+	}
 	return true
 }
 
 // IsExpired reports whether key has an expire time in the past, without
 // deleting it.
 func (d *DB) IsExpired(key []byte, now int64) bool {
+	if d.ks.Loading {
+		return false
+	}
 	when, ok := d.expires.Get(key)
 	return ok && now > when
 }
@@ -114,6 +129,7 @@ func (d *DB) SetKey(key []byte, o *Object, keepTTL bool, now int64) {
 	if !keepTTL {
 		d.expires.Delete(key)
 	}
+	d.ks.Dirty++
 }
 
 // Delete removes key and reports whether a live key was removed. An
@@ -126,12 +142,14 @@ func (d *DB) Delete(key []byte, now int64) bool {
 		return false
 	}
 	d.expires.Delete(key)
+	d.ks.Dirty++
 	return true
 }
 
 // SetExpire sets the absolute expire time (unix ms) of an existing key.
 func (d *DB) SetExpire(key []byte, when int64) {
 	d.expires.Set(string(key), when)
+	d.ks.Dirty++
 }
 
 // Expire returns the expire time of key, ok=false if it has none.
@@ -141,7 +159,11 @@ func (d *DB) Expire(key []byte) (int64, bool) {
 
 // Persist removes the TTL of key and reports whether it had one.
 func (d *DB) Persist(key []byte) bool {
-	return d.expires.Delete(key)
+	if !d.expires.Delete(key) {
+		return false
+	}
+	d.ks.Dirty++
+	return true
 }
 
 // Len is the number of keys, including expired ones not yet deleted (as
@@ -156,6 +178,7 @@ func (d *DB) Flush() int {
 	n := d.dict.Len()
 	d.dict.Clear()
 	d.expires.Clear()
+	d.ks.Dirty += int64(n)
 	return n
 }
 
@@ -196,6 +219,22 @@ type Keyspace struct {
 	dbs   []*DB
 	Stats Stats
 
+	// Dirty counts the changes made to the dataset, like Redis'
+	// server.dirty. Key-level changes (SetKey, Delete, SetExpire, Persist,
+	// Flush) count themselves; a command that modifies a value in place
+	// (LPUSH on an existing list ...) adds its own count. The executor
+	// propagates a write command only if it moved Dirty, and save points
+	// compare it with its value at the last save.
+	Dirty int64
+
+	// Loading is set while the dataset is read from disk. Keys do not
+	// expire meanwhile, as in Redis: a command later in the AOF may still
+	// use a key whose time has passed since it was written, and the master
+	// that wrote the file decided when keys expired (the DEL is in the file).
+	Loading bool
+
+	onExpire func(db int, key []byte)
+
 	expireCursor int      // database where the next active expire cycle starts
 	sampleBuf    []string // reused by the active expire cycle
 }
@@ -204,10 +243,15 @@ type Keyspace struct {
 func NewKeyspace(n int) *Keyspace {
 	ks := &Keyspace{dbs: make([]*DB, n)}
 	for i := range ks.dbs {
-		ks.dbs[i] = newDB(i, &ks.Stats)
+		ks.dbs[i] = newDB(i, ks)
 	}
 	return ks
 }
+
+// OnExpire sets the function called for every key deleted because its
+// time passed (lazy or active expiration). The executor propagates it as
+// a DEL in the key's database.
+func (ks *Keyspace) OnExpire(fn func(db int, key []byte)) { ks.onExpire = fn }
 
 // DB returns database i; the caller checks the range with Count.
 func (ks *Keyspace) DB(i int) *DB { return ks.dbs[i] }

@@ -85,6 +85,7 @@ func sadd(c *Ctx, args [][]byte) {
 			added++
 		}
 	}
+	c.Changed(added)
 	c.Reply.Integer(int64(added))
 }
 
@@ -104,6 +105,7 @@ func srem(c *Ctx, args [][]byte) {
 			removed++
 		}
 	}
+	c.Changed(removed)
 	deleteIfEmptySet(c, args[1], s)
 	c.Reply.Integer(int64(removed))
 }
@@ -177,7 +179,11 @@ func spop(c *Ctx, args [][]byte) {
 			c.Reply.NullBulk()
 			return
 		}
-		c.Reply.BulkString(s.PopRandom())
+		m := s.PopRandom()
+		c.Reply.BulkString(m)
+		c.Changed(1)
+		// The member was picked at random: propagate which one.
+		c.Propagate(bulk("SREM"), args[1], []byte(m))
 		deleteIfEmptySet(c, args[1], s)
 		return
 	}
@@ -197,12 +203,19 @@ func spop(c *Ctx, args [][]byte) {
 		// Everything goes: reply with the whole set and drop the key.
 		replyMembers(c, s.Members())
 		c.DB.Delete(args[1], c.Now)
+		c.Propagate(bulk("DEL"), args[1])
 		return
 	}
 	c.Reply.ArrayHeader(int(count))
+	srem := make([][]byte, 0, 2+count)
+	srem = append(srem, bulk("SREM"), args[1])
 	for range count {
-		c.Reply.BulkString(s.PopRandom())
+		m := s.PopRandom()
+		c.Reply.BulkString(m)
+		srem = append(srem, []byte(m))
 	}
+	c.Changed(int(count))
+	c.Propagate(srem...)
 }
 
 // SRANDMEMBER key [count]: a positive count gives distinct members, a
@@ -281,6 +294,7 @@ func smove(c *Ctx, args [][]byte) {
 		c.DB.SetKey(args[2], dstObj, false, c.Now)
 	}
 	dstObj.Set().Add(string(args[3]))
+	c.Changed(1)
 	c.Reply.Integer(1)
 }
 

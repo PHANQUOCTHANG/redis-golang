@@ -189,6 +189,9 @@ func setGeneric(c *Ctx, key, val []byte, flags int, when int64) {
 	c.DB.SetKey(key, db.NewString(val), flags&optKeepTTL != 0 || hasExpire, c.Now)
 	if hasExpire {
 		c.DB.SetExpire(key, when)
+		// EX/PX are relative to this server's clock: propagate the
+		// absolute time, so a replay later or elsewhere ends the same.
+		c.Propagate(bulk("SET"), key, val, bulk("PXAT"), bulkInt(when))
 	}
 	if flags&optGET != 0 {
 		replyOldValue(c, flags, old)
@@ -240,6 +243,7 @@ func getdel(c *Ctx, args [][]byte) {
 	}
 	c.Reply.Bulk(o.Bytes())
 	c.DB.Delete(args[1], c.Now)
+	c.Propagate(bulk("DEL"), args[1])
 }
 
 // GETEX key [EX seconds | PX ms | EXAT ts | PXAT ms-ts | PERSIST]
@@ -267,12 +271,16 @@ func getex(c *Ctx, args [][]byte) {
 	}
 	c.Reply.Bulk(obj.Bytes())
 	switch {
-	case o.flags&optExpire != 0 && when <= c.Now:
+	case o.flags&optExpire != 0 && when <= c.Now && !c.Keyspace.Loading:
 		c.DB.Delete(args[1], c.Now) // already expired: delete now
+		c.Propagate(bulk("DEL"), args[1])
 	case o.flags&optExpire != 0:
 		c.DB.SetExpire(args[1], when)
+		c.Propagate(bulk("PEXPIREAT"), args[1], bulkInt(when))
 	case o.flags&optPersist != 0:
-		c.DB.Persist(args[1])
+		if c.DB.Persist(args[1]) {
+			c.Propagate(bulk("PERSIST"), args[1])
+		}
 	}
 }
 
@@ -394,6 +402,9 @@ func incrbyfloat(c *Ctx, args [][]byte) {
 	s := formatLongDouble(sum)
 	c.DB.SetKey(args[1], db.NewString(s), true, c.Now)
 	c.Reply.Bulk(s)
+	// Propagate the result, not the increment: float formatting must not
+	// be redone on another machine or version.
+	c.Propagate(bulk("SET"), args[1], s, bulk("KEEPTTL"))
 }
 
 // APPEND key value
@@ -412,7 +423,8 @@ func appendCmd(c *Ctx, args [][]byte) {
 		c.Reply.Error(ErrStringTooLarge)
 		return
 	}
-	o.Value = append(cur, args[2]...)
+	o.Value = append(cur, args[2]...) // writes past len(cur) only: a snapshot holding cur still sees it whole
+	c.Changed(1)
 	c.Reply.Integer(int64(len(cur) + len(args[2])))
 }
 
@@ -500,17 +512,16 @@ func setrange(c *Ctx, args [][]byte) {
 	if o != nil {
 		cur = o.Bytes()
 	}
-	need := int(offset) + len(val)
-	if need > len(cur) {
-		grown := make([]byte, need)
-		copy(grown, cur)
-		cur = grown
-	}
-	copy(cur[offset:], val)
+	// Copy on write: string bytes are never modified in place, so a
+	// background snapshot (BGSAVE, AOF rewrite) can share them safely.
+	out := make([]byte, max(int(offset)+len(val), len(cur)))
+	copy(out, cur)
+	copy(out[offset:], val)
 	if o == nil {
-		c.DB.SetKey(args[1], db.NewString(cur), false, c.Now)
+		c.DB.SetKey(args[1], db.NewString(out), false, c.Now)
 	} else {
-		o.Value = cur
+		o.Value = out
+		c.Changed(1)
 	}
-	c.Reply.Integer(int64(len(cur)))
+	c.Reply.Integer(int64(len(out)))
 }
