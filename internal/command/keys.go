@@ -139,6 +139,9 @@ func flush(all bool) Handler {
 		} else {
 			c.DB.Flush()
 		}
+		// Propagated even when nothing was removed, as in Redis: the
+		// replica's dataset may differ (it is about to be resynchronized).
+		c.ForcePropagate()
 		c.Reply.OK()
 	}
 }

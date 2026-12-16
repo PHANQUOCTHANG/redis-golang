@@ -52,6 +52,7 @@ type Server struct {
 	registry *command.Registry
 	keyspace *db.Keyspace
 	ctx      command.Ctx // reused for every command: executor only
+	feeds    []feeder    // destinations of propagated commands
 
 	ln      *network.Listener
 	events  chan network.Event
@@ -68,7 +69,7 @@ func New(cfg Config, log *slog.Logger) *Server {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Server{
+	s := &Server{
 		cfg:       cfg,
 		log:       log,
 		registry:  command.Builtin(),
@@ -79,6 +80,8 @@ func New(cfg Config, log *slog.Logger) *Server {
 		execDone:  make(chan struct{}),
 		serveDone: make(chan struct{}),
 	}
+	s.keyspace.OnExpire(s.propagateExpired)
+	return s
 }
 
 // Start listens and starts the executor. It returns once the port is open.
