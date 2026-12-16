@@ -17,6 +17,10 @@ type Client struct {
 	// CloseAfterReply asks the executor to stop running this client's
 	// commands and close the connection once the replies are sent (QUIT).
 	CloseAfterReply bool
+
+	// ReplyPending is set by the executor while the client waits in its
+	// list of replies to hand out at the end of the loop iteration.
+	ReplyPending bool
 }
 
 // NewClient returns the state for a freshly accepted connection.

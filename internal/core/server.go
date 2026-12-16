@@ -15,9 +15,10 @@ import (
 	"github.com/PHANQUOCTHANG/redis-golang/internal/command"
 	"github.com/PHANQUOCTHANG/redis-golang/internal/db"
 	"github.com/PHANQUOCTHANG/redis-golang/internal/network"
+	"github.com/PHANQUOCTHANG/redis-golang/internal/persistence/aof"
 )
 
-// Config holds the server settings known so far.
+// Config holds the server settings.
 type Config struct {
 	Bind string
 	Port int
@@ -30,18 +31,41 @@ type Config struct {
 	Databases int
 	// Hz is how many times per second the cron runs (active expiration ...).
 	Hz int
+
+	// Persistence.
+
+	// Dir is the working directory: the RDB file and the AOF directory
+	// live there.
+	Dir string
+	// AppendOnly enables the AOF (appendonly yes).
+	AppendOnly bool
+	// AppendFilename is the AOF file name prefix (appendfilename).
+	AppendFilename string
+	// AppendDirname is the AOF directory inside Dir (appenddirname).
+	AppendDirname string
+	// AppendFsync is the appendfsync policy.
+	AppendFsync aof.Fsync
+	// AOFLoadTruncated: when the last AOF file ends in the middle of a
+	// command, cut it and start (yes), or refuse to start (no).
+	AOFLoadTruncated bool
 }
 
 // DefaultConfig: port 6380 so a real Redis can keep 6379; bound to loopback
-// only, like Redis' protected mode.
+// only, like Redis' protected mode. Persistence is off: the command line
+// (cmd/redis-server) turns on Redis' defaults.
 func DefaultConfig() Config {
 	return Config{
-		Bind:        "127.0.0.1",
-		Port:        6380,
-		MaxBatch:    1024,
-		OutputLimit: 256 << 20,
-		Databases:   16,
-		Hz:          10,
+		Bind:             "127.0.0.1",
+		Port:             6380,
+		MaxBatch:         1024,
+		OutputLimit:      256 << 20,
+		Databases:        16,
+		Hz:               10,
+		Dir:              ".",
+		AppendFilename:   "appendonly.aof",
+		AppendDirname:    "appendonlydir",
+		AppendFsync:      aof.FsyncEverySec,
+		AOFLoadTruncated: true,
 	}
 }
 
@@ -57,11 +81,30 @@ type Server struct {
 	ln      *network.Listener
 	events  chan network.Event
 	clients map[*network.Conn]*command.Client // executor only
+	// pending lists the clients whose replies wait for beforeSleep.
+	pending []pendingReply
+
+	// Persistence, executor only.
+	aof         *aof.AOF
+	aofWriteErr error           // last AOF write error (everysec/no): writes are refused
+	load        *loading        // non-nil while the dataset loads
+	loadClient  *command.Client // the fake client replaying the AOF
+	// testLoadStep, if set, runs before each loading step (tests use it to
+	// hold the server in the loading state).
+	testLoadStep func()
 
 	stop      chan struct{}
 	execDone  chan struct{}
 	serveDone chan struct{}
+	done      chan struct{}
 	closeOnce sync.Once
+	fatalErr  error // set by the executor before it asks for Close
+}
+
+type pendingReply struct {
+	conn  *network.Conn
+	c     *command.Client
+	close bool // the peer is gone: close after the replies
 }
 
 // New returns a server that is not listening yet.
@@ -70,22 +113,29 @@ func New(cfg Config, log *slog.Logger) *Server {
 		log = slog.Default()
 	}
 	s := &Server{
-		cfg:       cfg,
-		log:       log,
-		registry:  command.Builtin(),
-		keyspace:  db.NewKeyspace(cfg.Databases),
-		events:    make(chan network.Event, 1024),
-		clients:   make(map[*network.Conn]*command.Client),
-		stop:      make(chan struct{}),
-		execDone:  make(chan struct{}),
-		serveDone: make(chan struct{}),
+		cfg:        cfg,
+		log:        log,
+		registry:   command.Builtin(),
+		keyspace:   db.NewKeyspace(cfg.Databases),
+		events:     make(chan network.Event, 1024),
+		clients:    make(map[*network.Conn]*command.Client),
+		loadClient: command.NewClient(0),
+		stop:       make(chan struct{}),
+		execDone:   make(chan struct{}),
+		serveDone:  make(chan struct{}),
+		done:       make(chan struct{}),
 	}
 	s.keyspace.OnExpire(s.propagateExpired)
 	return s
 }
 
-// Start listens and starts the executor. It returns once the port is open.
+// Start opens the persistence files, listens and starts the executor. It
+// returns once the port is open; the dataset may still be loading (clients
+// get -LOADING meanwhile, see Loaded).
 func (s *Server) Start() error {
+	if err := s.openPersistence(); err != nil {
+		return err
+	}
 	addr := net.JoinHostPort(s.cfg.Bind, strconv.Itoa(s.cfg.Port))
 	ln, err := network.Listen(addr, s.events, network.Options{
 		MaxBatch:    s.cfg.MaxBatch,
@@ -93,6 +143,7 @@ func (s *Server) Start() error {
 		Logger:      s.log,
 	})
 	if err != nil {
+		s.closePersistence()
 		return err
 	}
 	s.ln = ln
@@ -110,8 +161,14 @@ func (s *Server) Start() error {
 // Addr is the bound address; useful with port 0 in tests.
 func (s *Server) Addr() net.Addr { return s.ln.Addr() }
 
-// Close disconnects every client and stops the executor. Replies not yet
-// sent are dropped; graceful shutdown comes with persistence (phase 3).
+// Done is closed once the server has stopped (Close, or a fatal error).
+func (s *Server) Done() <-chan struct{} { return s.done }
+
+// Err is the fatal error that stopped the server, if any. Valid after Done.
+func (s *Server) Err() error { return s.fatalErr }
+
+// Close disconnects every client, stops the executor and closes the AOF
+// (flushed and fsynced). Replies not yet sent are dropped.
 func (s *Server) Close() error {
 	if s.ln == nil {
 		return errors.New("server not started")
@@ -124,22 +181,72 @@ func (s *Server) Close() error {
 		<-s.serveDone
 		close(s.stop)
 		<-s.execDone
+		if perr := s.closePersistence(); err == nil {
+			err = perr
+		}
+		close(s.done)
 	})
 	return err
 }
 
-// run is the executor loop.
+// fatal stops the server from the executor: Redis exits in these cases
+// (corrupt AOF, AOF write error with appendfsync always).
+func (s *Server) fatal(err error) {
+	if s.fatalErr != nil {
+		return
+	}
+	s.fatalErr = err
+	s.log.Error("fatal error, shutting down", "err", err)
+	go s.Close()
+}
+
+// run is the executor loop. Each iteration handles what is ready (events,
+// cron, a loading step), then beforeSleep writes the AOF and hands out the
+// replies, as Redis' event loop does.
 func (s *Server) run() {
 	defer close(s.execDone)
 	cron := time.NewTicker(time.Second / time.Duration(s.cfg.Hz))
 	defer cron.Stop()
 	for {
+		if s.load != nil && s.fatalErr == nil {
+			// Loading: serve clients between steps (they get -LOADING).
+			select {
+			case ev := <-s.events:
+				s.handle(ev)
+				s.drainEvents()
+			case <-s.stop:
+				return
+			default:
+				s.loadStep()
+			}
+			s.beforeSleep()
+			continue
+		}
 		select {
 		case ev := <-s.events:
 			s.handle(ev)
+			s.drainEvents()
 		case <-cron.C:
 			s.serverCron()
 		case <-s.stop:
+			return
+		}
+		s.beforeSleep()
+	}
+}
+
+// maxDrain bounds the events handled before replies go out, so a busy
+// server still answers in bounded time.
+const maxDrain = 128
+
+// drainEvents handles the events already waiting, without blocking: all of
+// them share the next beforeSleep, so one fsync covers every client's batch.
+func (s *Server) drainEvents() {
+	for range maxDrain {
+		select {
+		case ev := <-s.events:
+			s.handle(ev)
+		default:
 			return
 		}
 	}
@@ -151,10 +258,15 @@ func (s *Server) handle(ev network.Event) {
 		s.clients[ev.Conn] = command.NewClient(ev.Conn.ID())
 
 	case network.EventClose:
+		c := s.clients[ev.Conn]
 		delete(s.clients, ev.Conn)
 		// The peer stopped sending; still deliver replies already queued
 		// (e.g. "printf 'PING\r\n' | nc" half-closes before reading).
-		ev.Conn.CloseAfterWrite()
+		if c == nil {
+			ev.Conn.CloseAfterWrite()
+			return
+		}
+		s.pending = append(s.pending, pendingReply{conn: ev.Conn, c: c, close: true})
 
 	case network.EventCommands:
 		c := s.clients[ev.Conn]
@@ -171,16 +283,45 @@ func (s *Server) handle(ev network.Event) {
 			c.Reply.Error("ERR " + ev.Err.Error())
 			c.CloseAfterReply = true
 		}
-		s.flush(ev.Conn, c)
+		if !c.ReplyPending {
+			c.ReplyPending = true
+			s.pending = append(s.pending, pendingReply{conn: ev.Conn, c: c})
+		}
 	}
+}
+
+// beforeSleep runs at the end of every loop iteration, like Redis'
+// beforeSleep: first the AOF gets the commands of the iteration (written,
+// and fsynced with appendfsync always), then the replies are handed to the
+// connections. So no client ever sees the reply of a write that is not in
+// the AOF yet.
+func (s *Server) beforeSleep() {
+	if !s.flushAOF() {
+		// The commands are not durable: their replies must never be sent.
+		for i, p := range s.pending {
+			p.conn.Close()
+			s.pending[i] = pendingReply{}
+		}
+		s.pending = s.pending[:0]
+		return
+	}
+	for i, p := range s.pending {
+		s.flush(p.conn, p.c)
+		if p.close {
+			p.conn.CloseAfterWrite()
+		}
+		s.pending[i] = pendingReply{}
+	}
+	s.pending = s.pending[:0]
 }
 
 // replyBufKeep: a reply buffer that grew past this is released after use.
 const replyBufKeep = 64 << 10
 
-// flush hands the batch's replies to the connection's writer in one piece,
-// so a pipeline costs one socket write.
+// flush hands the client's replies to its connection's writer in one
+// piece, so a pipeline costs one socket write.
 func (s *Server) flush(conn *network.Conn, c *command.Client) {
+	c.ReplyPending = false
 	conn.Write(c.Reply.Bytes())
 	c.Reply.Reset(replyBufKeep)
 	if c.CloseAfterReply {
