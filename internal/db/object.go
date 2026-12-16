@@ -1,6 +1,7 @@
 package db
 
 import (
+	"github.com/PHANQUOCTHANG/redis-golang/internal/datastruct/dict"
 	"github.com/PHANQUOCTHANG/redis-golang/internal/datastruct/quicklist"
 	"github.com/PHANQUOCTHANG/redis-golang/internal/datastruct/set"
 	"github.com/PHANQUOCTHANG/redis-golang/internal/datastruct/zset"
@@ -38,7 +39,7 @@ func (t Type) String() string {
 type Object struct {
 	Type Type
 	// Value is []byte for strings, *quicklist.List for lists,
-	// map[string][]byte for hashes, *set.Set for sets, *zset.ZSet for
+	// *dict.Dict[[]byte] for hashes, *set.Set for sets, *zset.ZSet for
 	// sorted sets.
 	Value any
 	// LRU is the last access time in seconds (24-bit wrap-around clock,
@@ -66,10 +67,10 @@ func NewList(l *quicklist.List) *Object { return &Object{Type: TypeList, Value: 
 func (o *Object) List() *quicklist.List { return o.Value.(*quicklist.List) }
 
 // NewHash returns a hash object holding h (field → value).
-func NewHash(h map[string][]byte) *Object { return &Object{Type: TypeHash, Value: h} }
+func NewHash(h *dict.Dict[[]byte]) *Object { return &Object{Type: TypeHash, Value: h} }
 
 // Hash returns the value of a hash object.
-func (o *Object) Hash() map[string][]byte { return o.Value.(map[string][]byte) }
+func (o *Object) Hash() *dict.Dict[[]byte] { return o.Value.(*dict.Dict[[]byte]) }
 
 // NewSet returns a set object holding s.
 func NewSet(s *set.Set) *Object { return &Object{Type: TypeSet, Value: s} }
