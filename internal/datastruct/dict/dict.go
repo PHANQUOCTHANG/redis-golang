@@ -231,7 +231,7 @@ func (d *Dict[V]) rehashStep() {
 }
 
 // rehash moves up to n non-empty buckets from ht[0] to ht[1] and reports
-// whether entries are left to move.
+// whether a resize is still in progress.
 func (d *Dict[V]) rehash(n int) bool {
 	if !d.IsRehashing() {
 		return false
@@ -264,7 +264,11 @@ func (d *Dict[V]) rehash(n int) bool {
 	d.ht[0], d.used[0] = d.ht[1], d.used[1]
 	d.ht[1], d.used[1] = nil, 0
 	d.rehashIdx = -1
-	return false
+	// Deletes during the resize could not start a shrink (one resize at a
+	// time), so the new table may already be too sparse: check again, as
+	// Redis' cron does with tryResizeHashTables.
+	d.shrinkIfNeeded()
+	return d.IsRehashing()
 }
 
 // RehashFor moves buckets in batches of 100 until the resize is over or
