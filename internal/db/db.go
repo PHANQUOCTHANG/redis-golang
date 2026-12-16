@@ -8,6 +8,8 @@
 // command, and tests can use a fake clock.
 package db
 
+import "time"
+
 // Stats are keyspace counters reported by INFO.
 type Stats struct {
 	KeyspaceHits   int64
@@ -26,8 +28,8 @@ type DB struct {
 func newDB(id int, stats *Stats) *DB {
 	return &DB{
 		ID:      id,
-		dict:    newDenseTable[*Object](),
-		expires: newDenseTable[int64](),
+		dict:    newTable[*Object](),
+		expires: newTable[int64](),
 		stats:   stats,
 	}
 }
@@ -181,6 +183,14 @@ func (d *DB) ForEach(now int64, fn func(key string, o *Object) bool) {
 	})
 }
 
+// ScanKeys appends to dst the keys of the bucket(s) at cursor and returns
+// the next cursor, 0 when the walk is over. Expired keys are included:
+// the caller checks each key (and may delete it) after this returns.
+func (d *DB) ScanKeys(cursor uint64, dst []string) ([]string, uint64) {
+	next := d.dict.Scan(cursor, func(k string, _ *Object) { dst = append(dst, k) })
+	return dst, next
+}
+
 // Keyspace holds the numbered databases and their shared counters.
 type Keyspace struct {
 	dbs   []*DB
@@ -204,6 +214,22 @@ func (ks *Keyspace) DB(i int) *DB { return ks.dbs[i] }
 
 // Count is the number of databases.
 func (ks *Keyspace) Count() int { return len(ks.dbs) }
+
+// Rehash advances resizes in progress in the databases' tables, spending
+// at most about budget, like Redis' activerehashing in serverCron: a
+// server with no traffic still finishes a resize and frees the old table.
+func (ks *Keyspace) Rehash(budget time.Duration) {
+	start := time.Now()
+	for _, d := range ks.dbs {
+		for _, more := range []func(time.Duration) bool{d.dict.RehashFor, d.expires.RehashFor} {
+			left := budget - time.Since(start)
+			if left <= 0 {
+				return
+			}
+			more(left)
+		}
+	}
+}
 
 // FlushAll empties every database and returns the number of keys removed.
 func (ks *Keyspace) FlushAll() int {
