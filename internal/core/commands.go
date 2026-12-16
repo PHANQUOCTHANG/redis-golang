@@ -12,6 +12,7 @@ func (s *Server) registerCommands() {
 	r := s.registry
 	r.Register(&command.Command{Name: "save", Arity: 1, Flags: admin, Handler: s.saveCommand})
 	r.Register(&command.Command{Name: "bgsave", Arity: -1, Flags: admin, Handler: s.bgsaveCommand})
+	r.Register(&command.Command{Name: "bgrewriteaof", Arity: 1, Flags: admin, Handler: s.bgrewriteaofCommand})
 	r.Register(&command.Command{Name: "lastsave", Arity: 1,
 		Flags:   command.FlagLoading | command.FlagStale | command.FlagFast,
 		Handler: func(c *command.Ctx, _ [][]byte) { c.Reply.Integer(s.ps.lastSave) }})
@@ -52,6 +53,21 @@ func (s *Server) bgsaveCommand(c *command.Ctx, args [][]byte) {
 	default:
 		s.startBGSave()
 		c.Reply.SimpleString("Background saving started")
+	}
+}
+
+// BGREWRITEAOF
+func (s *Server) bgrewriteaofCommand(c *command.Ctx, _ [][]byte) {
+	switch {
+	case s.bg != nil && s.bg.kind == bgRewrite:
+		c.Reply.Error("ERR Background append only file rewriting already in progress")
+	case s.bg != nil:
+		s.rewriteScheduled = true
+		c.Reply.SimpleString("Background append only file rewriting scheduled")
+	case s.startRewrite() != nil:
+		c.Reply.Error("ERR Can't execute an AOF background rewriting. Please check the server logs for more information.")
+	default:
+		c.Reply.SimpleString("Background append only file rewriting started")
 	}
 }
 

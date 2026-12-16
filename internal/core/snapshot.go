@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/PHANQUOCTHANG/redis-golang/internal/db"
+	"github.com/PHANQUOCTHANG/redis-golang/internal/persistence/aof"
 	"github.com/PHANQUOCTHANG/redis-golang/internal/persistence/rdb"
 )
 
@@ -63,6 +64,8 @@ type bgJob struct {
 	dirty  int64 // Keyspace.Dirty when the snapshot was taken
 	// tmp is the file the job writes; removed if the job fails.
 	tmp string
+	// rewrite is where an AOF rewrite started (bgRewrite only).
+	rewrite aof.RewriteStart
 }
 
 // bgResult is what a job's goroutine reports to the executor.
@@ -124,6 +127,9 @@ func (s *Server) startBGSave() {
 		fmt.Sprintf("%.3f", s.ps.lastPause.Seconds()*1000))
 	path := s.rdbPath()
 	go func() {
+		if s.testBGJob != nil {
+			s.testBGJob()
+		}
 		size, err := rdb.SaveFile(path, snap, job.cancel)
 		s.bgDone <- bgResult{err: err, size: size}
 	}()
