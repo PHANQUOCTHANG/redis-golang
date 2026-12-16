@@ -10,4 +10,6 @@ func (s *Server) serverCron() {
 	// Redis gives active expiration 25% of the cron period.
 	budget := time.Second / time.Duration(s.cfg.Hz) / 4
 	s.keyspace.ActiveExpireCycle(now, budget)
+	// Redis' activerehashing: 1ms per cron for resizes in progress.
+	s.keyspace.Rehash(time.Millisecond)
 }
