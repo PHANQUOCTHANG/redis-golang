@@ -11,5 +11,6 @@ func Builtin() *Registry {
 	registerList(r)
 	registerHash(r)
 	registerSet(r)
+	registerZSet(r)
 	return r
 }

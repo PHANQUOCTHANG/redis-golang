@@ -3,6 +3,7 @@ package db
 import (
 	"github.com/PHANQUOCTHANG/redis-golang/internal/datastruct/quicklist"
 	"github.com/PHANQUOCTHANG/redis-golang/internal/datastruct/set"
+	"github.com/PHANQUOCTHANG/redis-golang/internal/datastruct/zset"
 )
 
 // Type is the data type of a value. A key holds exactly one type.
@@ -37,8 +38,8 @@ func (t Type) String() string {
 type Object struct {
 	Type Type
 	// Value is []byte for strings, *quicklist.List for lists,
-	// map[string][]byte for hashes, *set.Set for sets; the other
-	// types come later in phase 2.
+	// map[string][]byte for hashes, *set.Set for sets, *zset.ZSet for
+	// sorted sets.
 	Value any
 	// LRU is the last access time in seconds (24-bit wrap-around clock,
 	// as in Redis), used by OBJECT IDLETIME and LRU eviction (phase 5).
@@ -75,3 +76,9 @@ func NewSet(s *set.Set) *Object { return &Object{Type: TypeSet, Value: s} }
 
 // Set returns the value of a set object.
 func (o *Object) Set() *set.Set { return o.Value.(*set.Set) }
+
+// NewZSet returns a sorted set object holding z.
+func NewZSet(z *zset.ZSet) *Object { return &Object{Type: TypeZSet, Value: z} }
+
+// ZSet returns the value of a sorted set object.
+func (o *Object) ZSet() *zset.ZSet { return o.Value.(*zset.ZSet) }
