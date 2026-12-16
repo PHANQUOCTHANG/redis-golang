@@ -250,11 +250,12 @@ func TestClientsGetLoadingWhileTheAOFLoads(t *testing.T) {
 	s := New(cfg, quietLogger())
 	hold := make(chan struct{})
 	steps := 0
-	s.testLoadStep = func() {
+	s.testLoadStep = func() bool {
 		steps++
 		if steps == 1 {
 			<-hold // keep the server loading until the test has checked
 		}
+		return false
 	}
 	if err := s.Start(); err != nil {
 		t.Fatal(err)

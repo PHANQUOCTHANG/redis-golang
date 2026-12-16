@@ -13,6 +13,8 @@ func (s *Server) registerCommands() {
 	r.Register(&command.Command{Name: "save", Arity: 1, Flags: admin, Handler: s.saveCommand})
 	r.Register(&command.Command{Name: "bgsave", Arity: -1, Flags: admin, Handler: s.bgsaveCommand})
 	r.Register(&command.Command{Name: "bgrewriteaof", Arity: 1, Flags: admin, Handler: s.bgrewriteaofCommand})
+	r.Register(&command.Command{Name: "shutdown", Arity: -1,
+		Flags: admin | command.FlagLoading | command.FlagStale, Handler: s.shutdownCommand})
 	r.Register(&command.Command{Name: "lastsave", Arity: 1,
 		Flags:   command.FlagLoading | command.FlagStale | command.FlagFast,
 		Handler: func(c *command.Ctx, _ [][]byte) { c.Reply.Integer(s.ps.lastSave) }})
@@ -68,6 +70,19 @@ func (s *Server) bgrewriteaofCommand(c *command.Ctx, _ [][]byte) {
 		c.Reply.Error("ERR Can't execute an AOF background rewriting. Please check the server logs for more information.")
 	default:
 		c.Reply.SimpleString("Background append only file rewriting started")
+	}
+}
+
+// SHUTDOWN [NOSAVE | SAVE] [NOW] [FORCE]: on success the client gets no
+// reply, its connection is closed with every other one.
+func (s *Server) shutdownCommand(c *command.Ctx, args [][]byte) {
+	opts, err := parseShutdown(args)
+	if err != nil {
+		c.Reply.Error(command.ErrSyntax)
+		return
+	}
+	if err := s.prepareForShutdown(opts); err != nil {
+		c.Reply.Error("ERR " + err.Error())
 	}
 }
 

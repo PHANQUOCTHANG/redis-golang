@@ -67,15 +67,24 @@ func main() {
 	}
 
 	// Windows only delivers os.Interrupt; SIGTERM matters in containers.
+	// A signal shuts down like SHUTDOWN: flush the AOF, save if save rules
+	// are set. If saving fails the server keeps running; a second signal
+	// forces the exit.
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
-	select {
-	case s := <-sig:
-		log.Info("shutting down", "signal", s.String())
-		if err := srv.Close(); err != nil {
-			log.Error("shutdown", "err", err)
+	for signals := 0; ; {
+		select {
+		case sg := <-sig:
+			signals++
+			log.Info("received signal, scheduling shutdown", "signal", sg.String())
+			if err := srv.Shutdown(core.ShutdownOptions{Force: signals > 1}); err != nil {
+				log.Error("shutdown aborted, still running (send the signal again to force)", "err", err)
+				continue
+			}
+			<-srv.Done()
+		case <-srv.Done():
 		}
-	case <-srv.Done():
+		break
 	}
 	if err := srv.Err(); err != nil {
 		os.Exit(1)

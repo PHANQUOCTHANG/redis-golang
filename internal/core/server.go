@@ -106,9 +106,9 @@ type Server struct {
 	aofWriteErr error           // last AOF write error (everysec/no): writes are refused
 	load        *loading        // non-nil while the dataset loads
 	loadClient  *command.Client // the fake client replaying the AOF
-	// testLoadStep, if set, runs before each loading step (tests use it to
-	// hold the server in the loading state).
-	testLoadStep func()
+	// testLoadStep, if set, runs before each loading step; returning true
+	// skips the step (tests use it to hold the server in the loading state).
+	testLoadStep func() (skip bool)
 
 	bg               *bgJob // background job in progress (BGSAVE, rewrite)
 	bgDone           chan bgResult
@@ -117,6 +117,9 @@ type Server struct {
 	aofRewriteOK     bool
 	// testBGJob, if set, runs at the start of a background job's goroutine.
 	testBGJob func()
+
+	shutdownReq  chan shutdownRequest
+	shuttingDown bool // executor only: no command runs any more
 
 	stop      chan struct{}
 	execDone  chan struct{}
@@ -138,19 +141,20 @@ func New(cfg Config, log *slog.Logger) *Server {
 		log = slog.Default()
 	}
 	s := &Server{
-		cfg:        cfg,
-		log:        log,
-		registry:   command.Builtin(),
-		keyspace:   db.NewKeyspace(cfg.Databases),
-		events:     make(chan network.Event, 1024),
-		clients:    make(map[*network.Conn]*command.Client),
-		loadClient: command.NewClient(0),
-		bgDone:     make(chan bgResult, 1),
-		ps:         persistState{lastSave: time.Now().Unix(), lastBgsaveOK: true},
-		stop:       make(chan struct{}),
-		execDone:   make(chan struct{}),
-		serveDone:  make(chan struct{}),
-		done:       make(chan struct{}),
+		cfg:         cfg,
+		log:         log,
+		registry:    command.Builtin(),
+		keyspace:    db.NewKeyspace(cfg.Databases),
+		events:      make(chan network.Event, 1024),
+		clients:     make(map[*network.Conn]*command.Client),
+		loadClient:  command.NewClient(0),
+		bgDone:      make(chan bgResult, 1),
+		shutdownReq: make(chan shutdownRequest),
+		ps:          persistState{lastSave: time.Now().Unix(), lastBgsaveOK: true},
+		stop:        make(chan struct{}),
+		execDone:    make(chan struct{}),
+		serveDone:   make(chan struct{}),
+		done:        make(chan struct{}),
 	}
 	s.keyspace.OnExpire(s.propagateExpired)
 	s.registerCommands()
@@ -242,6 +246,8 @@ func (s *Server) run() {
 			case ev := <-s.events:
 				s.handle(ev)
 				s.drainEvents()
+			case req := <-s.shutdownReq:
+				req.reply <- s.prepareForShutdown(req.opts)
 			case <-s.stop:
 				return
 			default:
@@ -258,6 +264,8 @@ func (s *Server) run() {
 			s.serverCron()
 		case r := <-s.bgDone:
 			s.bgFinished(r)
+		case req := <-s.shutdownReq:
+			req.reply <- s.prepareForShutdown(req.opts)
 		case <-s.stop:
 			return
 		}
@@ -300,11 +308,11 @@ func (s *Server) handle(ev network.Event) {
 
 	case network.EventCommands:
 		c := s.clients[ev.Conn]
-		if c == nil {
+		if c == nil || s.shuttingDown {
 			return
 		}
 		for _, args := range ev.Commands {
-			if c.CloseAfterReply {
+			if c.CloseAfterReply || s.shuttingDown {
 				break
 			}
 			s.call(c, args)

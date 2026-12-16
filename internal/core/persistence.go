@@ -102,8 +102,8 @@ func (s *Server) startAOF(m *aof.Manifest) error {
 // loadStep advances the load for loadStepBudget, then finishes it once the
 // last source is done.
 func (s *Server) loadStep() {
-	if s.testLoadStep != nil {
-		s.testLoadStep()
+	if s.testLoadStep != nil && s.testLoadStep() {
+		return
 	}
 	l := s.load
 	deadline := time.Now().Add(loadStepBudget)

@@ -273,3 +273,13 @@ func (a *AOF) Close() error {
 	}
 	return err
 }
+
+// Sync fsyncs the current file now, whatever the policy.
+func (a *AOF) Sync() error {
+	if err := a.f.Sync(); err != nil {
+		return err
+	}
+	a.fsyncs.Add(1)
+	a.unsynced.Store(false)
+	return nil
+}
