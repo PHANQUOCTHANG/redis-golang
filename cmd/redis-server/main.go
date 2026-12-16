@@ -9,6 +9,8 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"strconv"
+	"strings"
 	"syscall"
 
 	"github.com/PHANQUOCTHANG/redis-golang/internal/core"
@@ -42,6 +44,13 @@ func main() {
 		return err
 	})
 	yesNo(&cfg.StopWritesOnBgsaveError, "stop-writes-on-bgsave-error", "refuse writes while the last background save failed (yes|no)")
+	flag.IntVar(&cfg.AutoAOFRewritePercentage, "auto-aof-rewrite-percentage", cfg.AutoAOFRewritePercentage,
+		"rewrite the AOF when it grew by this percentage since the last rewrite (0 disables)")
+	flag.Func("auto-aof-rewrite-min-size", "smallest AOF size for an automatic rewrite, e.g. 64mb (default 64mb)", func(v string) error {
+		n, err := parseMemory(v)
+		cfg.AutoAOFRewriteMinSize = n
+		return err
+	})
 	flag.Parse()
 
 	var level slog.Level
@@ -90,4 +99,24 @@ func yesNo(p *bool, name, usage string) {
 		}
 		return nil
 	})
+}
+
+// parseMemory parses a size as redis.conf writes it: 1024, 1k, 64mb, 1gb.
+func parseMemory(v string) (int64, error) {
+	s := strings.ToLower(v)
+	mul := int64(1)
+	for _, u := range []struct {
+		suffix string
+		mul    int64
+	}{{"kb", 1 << 10}, {"mb", 1 << 20}, {"gb", 1 << 30}, {"k", 1000}, {"m", 1000 * 1000}, {"g", 1000 * 1000 * 1000}} {
+		if strings.HasSuffix(s, u.suffix) {
+			s, mul = strings.TrimSuffix(s, u.suffix), u.mul
+			break
+		}
+	}
+	n, err := strconv.ParseInt(s, 10, 64)
+	if err != nil || n < 0 {
+		return 0, fmt.Errorf("invalid size %q", v)
+	}
+	return n * mul, nil
 }

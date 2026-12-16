@@ -55,6 +55,11 @@ type Config struct {
 	// StopWritesOnBgsaveError refuses writes while the last BGSAVE failed
 	// and save rules are set (stop-writes-on-bgsave-error).
 	StopWritesOnBgsaveError bool
+	// AutoAOFRewritePercentage: rewrite when the AOF grew by this much
+	// since the last rewrite (0 disables); AutoAOFRewriteMinSize: but not
+	// below this size in bytes.
+	AutoAOFRewritePercentage int
+	AutoAOFRewriteMinSize    int64
 }
 
 // DefaultConfig: port 6380 so a real Redis can keep 6379; bound to loopback
@@ -75,7 +80,9 @@ func DefaultConfig() Config {
 		AOFLoadTruncated: true,
 		DBFilename:       "dump.rdb",
 
-		StopWritesOnBgsaveError: true,
+		StopWritesOnBgsaveError:  true,
+		AutoAOFRewritePercentage: 100,
+		AutoAOFRewriteMinSize:    64 << 20,
 	}
 }
 
@@ -107,6 +114,9 @@ type Server struct {
 	bgDone           chan bgResult
 	ps               persistState
 	rewriteScheduled bool
+	aofRewriteOK     bool
+	// testBGJob, if set, runs at the start of a background job's goroutine.
+	testBGJob func()
 
 	stop      chan struct{}
 	execDone  chan struct{}

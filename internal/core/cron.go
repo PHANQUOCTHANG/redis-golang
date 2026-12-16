@@ -13,5 +13,6 @@ func (s *Server) serverCron() {
 	// Redis' activerehashing: 1ms per cron for resizes in progress.
 	s.keyspace.Rehash(time.Millisecond)
 	s.checkSavePoints(time.Now())
+	s.checkAutoRewrite()
 	s.startScheduledJobs()
 }
