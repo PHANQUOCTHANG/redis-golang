@@ -16,6 +16,7 @@ import (
 // which the table keeps.
 type Table[V any] interface {
 	Get(key []byte) (V, bool)
+	GetString(key string) (V, bool)
 	// Set stores v at key and reports whether key is new.
 	Set(key string, v V) bool
 	Delete(key []byte) bool

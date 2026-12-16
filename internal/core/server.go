@@ -48,6 +48,13 @@ type Config struct {
 	// AOFLoadTruncated: when the last AOF file ends in the middle of a
 	// command, cut it and start (yes), or refuse to start (no).
 	AOFLoadTruncated bool
+	// DBFilename is the RDB file name inside Dir (dbfilename).
+	DBFilename string
+	// Save lists the automatic snapshot rules (save); empty: none.
+	Save []SaveParam
+	// StopWritesOnBgsaveError refuses writes while the last BGSAVE failed
+	// and save rules are set (stop-writes-on-bgsave-error).
+	StopWritesOnBgsaveError bool
 }
 
 // DefaultConfig: port 6380 so a real Redis can keep 6379; bound to loopback
@@ -66,6 +73,9 @@ func DefaultConfig() Config {
 		AppendDirname:    "appendonlydir",
 		AppendFsync:      aof.FsyncEverySec,
 		AOFLoadTruncated: true,
+		DBFilename:       "dump.rdb",
+
+		StopWritesOnBgsaveError: true,
 	}
 }
 
@@ -92,6 +102,11 @@ type Server struct {
 	// testLoadStep, if set, runs before each loading step (tests use it to
 	// hold the server in the loading state).
 	testLoadStep func()
+
+	bg               *bgJob // background job in progress (BGSAVE, rewrite)
+	bgDone           chan bgResult
+	ps               persistState
+	rewriteScheduled bool
 
 	stop      chan struct{}
 	execDone  chan struct{}
@@ -120,12 +135,15 @@ func New(cfg Config, log *slog.Logger) *Server {
 		events:     make(chan network.Event, 1024),
 		clients:    make(map[*network.Conn]*command.Client),
 		loadClient: command.NewClient(0),
+		bgDone:     make(chan bgResult, 1),
+		ps:         persistState{lastSave: time.Now().Unix(), lastBgsaveOK: true},
 		stop:       make(chan struct{}),
 		execDone:   make(chan struct{}),
 		serveDone:  make(chan struct{}),
 		done:       make(chan struct{}),
 	}
 	s.keyspace.OnExpire(s.propagateExpired)
+	s.registerCommands()
 	return s
 }
 
@@ -228,6 +246,8 @@ func (s *Server) run() {
 			s.drainEvents()
 		case <-cron.C:
 			s.serverCron()
+		case r := <-s.bgDone:
+			s.bgFinished(r)
 		case <-s.stop:
 			return
 		}

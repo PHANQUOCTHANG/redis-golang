@@ -19,9 +19,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
+
+	"github.com/PHANQUOCTHANG/redis-golang/internal/persistence/fsutil"
 )
 
 // File types in the manifest, as in Redis.
@@ -176,49 +177,5 @@ func readManifest(dir, prefix string) (m *Manifest, ok bool, err error) {
 // writeManifest replaces the manifest atomically: temp file, fsync, rename,
 // fsync of the directory. A crash leaves either the old or the new one.
 func writeManifest(dir, prefix string, m *Manifest) error {
-	return WriteFileAtomic(filepath.Join(dir, manifestName(prefix)), m.Encode())
-}
-
-// WriteFileAtomic writes data to path through a temporary file in the same
-// directory, made durable before it replaces path.
-func WriteFileAtomic(path string, data []byte) error {
-	tmp := filepath.Join(filepath.Dir(path), "temp-"+filepath.Base(path))
-	f, err := os.Create(tmp)
-	if err != nil {
-		return err
-	}
-	_, werr := f.Write(data)
-	if werr == nil {
-		werr = f.Sync()
-	}
-	if cerr := f.Close(); werr == nil {
-		werr = cerr
-	}
-	if werr != nil {
-		os.Remove(tmp)
-		return werr
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	return SyncDir(filepath.Dir(path))
-}
-
-// SyncDir makes a rename or a file creation in dir durable. On Windows a
-// directory cannot be opened for fsync; durability claims are only made
-// for Linux (see docs/PLAN.md §8).
-func SyncDir(dir string) error {
-	if runtime.GOOS == "windows" {
-		return nil
-	}
-	d, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	err = d.Sync()
-	if cerr := d.Close(); err == nil {
-		err = cerr
-	}
-	return err
+	return fsutil.WriteFileAtomic(filepath.Join(dir, manifestName(prefix)), m.Encode())
 }
