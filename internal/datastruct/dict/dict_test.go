@@ -32,6 +32,17 @@ func check(t *testing.T, d *Dict[int], model map[string]int) {
 	}
 }
 
+func TestNilReadsAsEmpty(t *testing.T) {
+	var d *Dict[int]
+	if _, ok := d.GetString("x"); ok || d.Len() != 0 {
+		t.Fatal("nil dict is not empty")
+	}
+	d.ForEach(func(string, int) bool { t.Fatal("entry in nil dict"); return false })
+	if d.Scan(0, func(string, int) {}) != 0 {
+		t.Fatal("scan of nil dict")
+	}
+}
+
 func TestBasic(t *testing.T) {
 	d := New[int]()
 	if _, ok := d.Get([]byte("x")); ok || d.Delete([]byte("x")) {

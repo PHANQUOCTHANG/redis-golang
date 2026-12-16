@@ -183,12 +183,12 @@ func (d *DB) ForEach(now int64, fn func(key string, o *Object) bool) {
 	})
 }
 
-// ScanKeys appends to dst the keys of the bucket(s) at cursor and returns
-// the next cursor, 0 when the walk is over. Expired keys are included:
-// the caller checks each key (and may delete it) after this returns.
-func (d *DB) ScanKeys(cursor uint64, dst []string) ([]string, uint64) {
-	next := d.dict.Scan(cursor, func(k string, _ *Object) { dst = append(dst, k) })
-	return dst, next
+// Scan calls fn for the keys in the bucket(s) at cursor and returns the
+// next cursor, 0 when the walk is over (see dict.Dict.Scan). Expired keys
+// are included; fn must not modify the database, so the caller checks
+// expiration (which may delete) after Scan returns.
+func (d *DB) Scan(cursor uint64, fn func(key string, o *Object)) uint64 {
+	return d.dict.Scan(cursor, fn)
 }
 
 // Keyspace holds the numbered databases and their shared counters.

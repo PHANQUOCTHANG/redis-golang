@@ -33,7 +33,9 @@ import (
 //	~pairs   compare a flat field/value array as a set of pairs (HGETALL)
 //	~any     run, but do not compare (RANDOMKEY ...)
 //	~near=N  integer replies may differ by N (PTTL)
-//	~scan    run "SCAN 0 <args>" to the end on both, compare the sorted keys
+//	~scan    run "SCAN 0 <args>" to the end on both, compare the sorted keys;
+//	         "~scan HSCAN key <args>" (or SSCAN, ZSCAN) walks a container,
+//	         comparing its elements (field=value / member=score pairs)
 type script struct {
 	name  string
 	lines []string
@@ -132,17 +134,34 @@ func sortedPairs(v resp.Value) string {
 	return fmt.Sprint(pairs)
 }
 
-// scanAll iterates SCAN to the end and returns the sorted, de-duplicated keys.
+// scanAll iterates SCAN (or HSCAN/SSCAN/ZSCAN key, when args start with
+// one) to the end and returns the sorted, de-duplicated elements.
 func scanAll(c *conn, args []string) string {
+	prefix, pairs := []string{"SCAN"}, false
+	if len(args) >= 2 {
+		switch strings.ToUpper(args[0]) {
+		case "HSCAN", "ZSCAN":
+			pairs = !slices.ContainsFunc(args, func(a string) bool { return strings.EqualFold(a, "NOVALUES") })
+			fallthrough
+		case "SSCAN":
+			prefix, args = args[:2], args[2:]
+		}
+	}
 	seen := map[string]bool{}
 	cursor := "0"
 	for i := 0; i < 100_000; i++ {
-		v := c.doValue(append([]string{"SCAN", cursor}, args...)...)
+		v := c.doValue(append(append(slices.Clone(prefix), cursor), args...)...)
 		if v.Type != resp.Array || len(v.Array) != 2 {
 			return v.String()
 		}
-		for _, k := range v.Array[1].Array {
-			seen[string(k.Str)] = true
+		elems := v.Array[1].Array
+		for j := 0; j < len(elems); j++ {
+			if pairs && j+1 < len(elems) {
+				seen[string(elems[j].Str)+"="+string(elems[j+1].Str)] = true
+				j++
+				continue
+			}
+			seen[string(elems[j].Str)] = true
 		}
 		cursor = string(v.Array[0].Str)
 		if cursor == "0" {

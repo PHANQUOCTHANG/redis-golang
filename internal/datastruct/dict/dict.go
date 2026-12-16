@@ -24,7 +24,8 @@
 // empty (moved to ht[1]); lookups check both tables and inserts go to
 // ht[1]. When ht[0] is empty, ht[1] becomes ht[0].
 //
-// A Dict is not safe for concurrent use; the executor owns it.
+// A Dict is not safe for concurrent use; the executor owns it. Like a nil
+// map, a nil *Dict reads as empty (Len, Get, ForEach, Scan).
 package dict
 
 import (
@@ -77,7 +78,12 @@ func hashString(s string) uint64 { return maphash.String(seed, s) }
 func unsafeString(b []byte) string { return unsafe.String(unsafe.SliceData(b), len(b)) }
 
 // Len is the number of entries.
-func (d *Dict[V]) Len() int { return d.used[0] + d.used[1] }
+func (d *Dict[V]) Len() int {
+	if d == nil {
+		return 0
+	}
+	return d.used[0] + d.used[1]
+}
 
 // Buckets is the number of buckets in both tables (for tests and INFO).
 func (d *Dict[V]) Buckets() int { return len(d.ht[0]) + len(d.ht[1]) }
@@ -90,6 +96,10 @@ func (d *Dict[V]) Get(key []byte) (V, bool) { return d.GetString(unsafeString(ke
 
 // GetString is Get for a string key.
 func (d *Dict[V]) GetString(key string) (V, bool) {
+	if d.Len() == 0 {
+		var zero V
+		return zero, false
+	}
 	d.rehashStep()
 	if e := d.find(key, hashString(key)); e != nil {
 		return e.val, true
@@ -345,6 +355,9 @@ func (d *Dict[V]) Sample(dst []string, n int) []string {
 // ForEach calls fn for every entry until fn returns false. fn must not
 // add or delete keys; it may look keys up (rehashing is paused).
 func (d *Dict[V]) ForEach(fn func(key string, v V) bool) {
+	if d.Len() == 0 {
+		return
+	}
 	d.pauseRehash++
 	defer func() { d.pauseRehash-- }()
 	for t := 0; t <= 1; t++ {

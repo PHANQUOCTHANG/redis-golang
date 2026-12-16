@@ -34,12 +34,12 @@ func TestAgainstMap(t *testing.T) {
 				delete(model, p)
 			}
 		}
-		if s.Len() != len(model) || len(s.index) != len(model) {
+		if s.Len() != len(model) || s.index.Len() != len(model) {
 			t.Fatalf("step %d: Len = %d, want %d", step, s.Len(), len(model))
 		}
 	}
 	for i, m := range s.members {
-		if s.index[m] != i || !model[m] {
+		if j, _ := s.index.GetString(m); j != i || !model[m] {
 			t.Fatalf("index of %s is wrong", m)
 		}
 	}
