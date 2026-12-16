@@ -15,6 +15,8 @@ import (
 	"github.com/PHANQUOCTHANG/redis-golang/internal/persistence/aof"
 )
 
+const defaultSave = "3600 1 300 100 60 10000"
+
 func main() {
 	cfg := core.DefaultConfig()
 	flag.StringVar(&cfg.Bind, "bind", cfg.Bind, "interface to listen on (0.0.0.0 for all)")
@@ -31,6 +33,15 @@ func main() {
 		return err
 	})
 	yesNo(&cfg.AOFLoadTruncated, "aof-load-truncated", "start even if the AOF ends with an incomplete command (yes|no)")
+	flag.StringVar(&cfg.DBFilename, "dbfilename", cfg.DBFilename, "RDB file name, inside --dir")
+	// Redis' default snapshot rules; --save "" disables them.
+	cfg.Save, _ = core.ParseSaveParams(defaultSave)
+	flag.Func("save", `snapshot rules "<seconds> <changes> ..." ("" for none, default "`+defaultSave+`")`, func(v string) error {
+		p, err := core.ParseSaveParams(v)
+		cfg.Save = p
+		return err
+	})
+	yesNo(&cfg.StopWritesOnBgsaveError, "stop-writes-on-bgsave-error", "refuse writes while the last background save failed (yes|no)")
 	flag.Parse()
 
 	var level slog.Level

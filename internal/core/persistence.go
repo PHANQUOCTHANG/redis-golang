@@ -12,7 +12,8 @@ import (
 )
 
 // Startup: with appendonly yes and an AOF on disk, the dataset is rebuilt
-// from it (the AOF is more recent than any snapshot). Loading runs inside
+// from it (the AOF is more recent than any snapshot); otherwise from the
+// RDB file if there is one. Loading runs inside
 // the executor in steps of a few milliseconds; between steps the executor
 // serves clients, which get -LOADING for every command not flagged as
 // allowed while loading. So a large AOF never makes connections hang.
@@ -27,6 +28,7 @@ type loading struct {
 	manifest *aof.Manifest // AOF to append to once loaded; nil if none
 	start    time.Time
 	commands int64
+	keys     int64
 }
 
 // loadSource is one file to load (an AOF incr file now; a snapshot later).
@@ -48,21 +50,32 @@ func (s *Server) aofConfig() aof.Config {
 // openPersistence decides what to load and opens what can be opened
 // before the listener starts, so configuration errors stop Start.
 func (s *Server) openPersistence() error {
-	if !s.cfg.AppendOnly {
+	l := &loading{start: time.Now()}
+	if s.cfg.AppendOnly {
+		m, ok, err := aof.ReadManifest(s.aofConfig())
+		if err != nil {
+			return err
+		}
+		if ok {
+			l.manifest = m
+			base, incrs := m.Paths(s.aofConfig().Dir)
+			if base != "" {
+				l.sources = append(l.sources, &rdbSource{path: base})
+			}
+			for i, p := range incrs {
+				l.sources = append(l.sources, &aofSource{path: p, last: i == len(incrs)-1})
+			}
+		}
+	}
+	if l.manifest == nil && fileExists(s.rdbPath()) {
+		l.sources = append(l.sources, &rdbSource{path: s.rdbPath(), skipExpired: true})
+	}
+	if len(l.sources) == 0 {
+		// Nothing to load: start an empty AOF now, so its errors stop Start.
+		if s.cfg.AppendOnly {
+			return s.createAOF()
+		}
 		return nil
-	}
-	m, ok, err := aof.ReadManifest(s.aofConfig())
-	if err != nil {
-		return err
-	}
-	if !ok {
-		// No AOF yet: start an empty one.
-		return s.startAOF(nil)
-	}
-	l := &loading{manifest: m, start: time.Now()}
-	_, incrs := m.Paths(s.aofConfig().Dir)
-	for i, p := range incrs {
-		l.sources = append(l.sources, &aofSource{path: p, last: i == len(incrs)-1})
 	}
 	s.beginLoading(l)
 	return nil
@@ -123,12 +136,22 @@ func (s *Server) finishLoading() {
 	l := s.load
 	s.load = nil
 	s.keyspace.Loading = false
-	s.log.Info("dataset loaded", "commands", l.commands,
+	// What was loaded is on disk already: no change since the last save.
+	s.keyspace.Dirty = 0
+	s.ps.dirtyAtLastSave = 0
+	s.log.Info("dataset loaded", "keys", l.keys, "commands", l.commands,
 		"seconds", fmt.Sprintf("%.3f", time.Since(l.start).Seconds()))
-	if s.cfg.AppendOnly {
-		if err := s.startAOF(l.manifest); err != nil {
-			s.fatal(err)
-		}
+	if !s.cfg.AppendOnly {
+		return
+	}
+	var err error
+	if l.manifest != nil {
+		err = s.startAOF(l.manifest)
+	} else {
+		err = s.createAOF() // the data came from the RDB file
+	}
+	if err != nil {
+		s.fatal(err)
 	}
 }
 
@@ -229,6 +252,7 @@ func (s *Server) flushAOF() bool {
 // closePersistence flushes and closes the AOF. Called once the executor
 // has stopped.
 func (s *Server) closePersistence() error {
+	s.stopBackgroundJob()
 	if s.load != nil {
 		for _, src := range s.load.sources {
 			src.close()
@@ -246,8 +270,18 @@ func (s *Server) closePersistence() error {
 // writeRefused returns the error a write command gets while the server
 // cannot persist it, "" otherwise.
 func (s *Server) writeRefused(cmd *command.Command) string {
-	if cmd.Flags&command.FlagWrite == 0 || s.aofWriteErr == nil {
+	if cmd.Flags&command.FlagWrite == 0 {
 		return ""
 	}
-	return "MISCONF Errors writing to the AOF file: " + s.aofWriteErr.Error()
+	if s.cfg.StopWritesOnBgsaveError && len(s.cfg.Save) > 0 && !s.ps.lastBgsaveOK {
+		return "MISCONF Redis is configured to save RDB snapshots, but it's currently " +
+			"unable to persist to disk. Commands that may modify the data set are disabled, " +
+			"because this instance is configured to report errors during writes if RDB " +
+			"snapshotting fails (stop-writes-on-bgsave-error option). Please check the " +
+			"Redis logs for details about the RDB error."
+	}
+	if s.aofWriteErr != nil {
+		return "MISCONF Errors writing to the AOF file: " + s.aofWriteErr.Error()
+	}
+	return ""
 }
