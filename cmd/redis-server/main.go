@@ -1,6 +1,6 @@
 // Command redis-server runs the Redis-compatible server.
 //
-//	redis-server --port 6380 --bind 127.0.0.1
+//	redis-server --port 6380 --bind 127.0.0.1 --appendonly yes --dir /data
 package main
 
 import (
@@ -12,6 +12,7 @@ import (
 	"syscall"
 
 	"github.com/PHANQUOCTHANG/redis-golang/internal/core"
+	"github.com/PHANQUOCTHANG/redis-golang/internal/persistence/aof"
 )
 
 func main() {
@@ -19,6 +20,17 @@ func main() {
 	flag.StringVar(&cfg.Bind, "bind", cfg.Bind, "interface to listen on (0.0.0.0 for all)")
 	flag.IntVar(&cfg.Port, "port", cfg.Port, "TCP port")
 	logLevel := flag.String("loglevel", "info", "debug, info, warn or error")
+
+	flag.StringVar(&cfg.Dir, "dir", cfg.Dir, "working directory for the RDB file and the AOF directory")
+	yesNo(&cfg.AppendOnly, "appendonly", "log every write to the append-only file (yes|no)")
+	flag.StringVar(&cfg.AppendFilename, "appendfilename", cfg.AppendFilename, "AOF file name prefix")
+	flag.StringVar(&cfg.AppendDirname, "appenddirname", cfg.AppendDirname, "AOF directory, inside --dir")
+	flag.Func("appendfsync", "always, everysec or no (default everysec)", func(v string) error {
+		f, err := aof.ParseFsync(v)
+		cfg.AppendFsync = f
+		return err
+	})
+	yesNo(&cfg.AOFLoadTruncated, "aof-load-truncated", "start even if the AOF ends with an incomplete command (yes|no)")
 	flag.Parse()
 
 	var level slog.Level
@@ -37,9 +49,34 @@ func main() {
 	// Windows only delivers os.Interrupt; SIGTERM matters in containers.
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
-	s := <-sig
-	log.Info("shutting down", "signal", s.String())
-	if err := srv.Close(); err != nil {
-		log.Error("shutdown", "err", err)
+	select {
+	case s := <-sig:
+		log.Info("shutting down", "signal", s.String())
+		if err := srv.Close(); err != nil {
+			log.Error("shutdown", "err", err)
+		}
+	case <-srv.Done():
 	}
+	if err := srv.Err(); err != nil {
+		os.Exit(1)
+	}
+}
+
+// yesNo defines a boolean flag written yes or no, as in redis.conf.
+func yesNo(p *bool, name, usage string) {
+	def := "no"
+	if *p {
+		def = "yes"
+	}
+	flag.Func(name, usage+" (default "+def+")", func(v string) error {
+		switch v {
+		case "yes":
+			*p = true
+		case "no":
+			*p = false
+		default:
+			return fmt.Errorf("must be yes or no")
+		}
+		return nil
+	})
 }

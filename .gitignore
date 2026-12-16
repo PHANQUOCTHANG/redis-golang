@@ -24,3 +24,7 @@ go.work.sum
 .vscode/
 .DS_Store
 Thumbs.db
+
+# Persistence files of a local run
+dump.rdb
+appendonlydir/
