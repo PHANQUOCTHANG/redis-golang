@@ -1,6 +1,9 @@
 package db
 
-import "github.com/PHANQUOCTHANG/redis-golang/internal/datastruct/quicklist"
+import (
+	"github.com/PHANQUOCTHANG/redis-golang/internal/datastruct/quicklist"
+	"github.com/PHANQUOCTHANG/redis-golang/internal/datastruct/set"
+)
 
 // Type is the data type of a value. A key holds exactly one type.
 type Type uint8
@@ -34,7 +37,7 @@ func (t Type) String() string {
 type Object struct {
 	Type Type
 	// Value is []byte for strings, *quicklist.List for lists,
-	// map[string][]byte for hashes; the other
+	// map[string][]byte for hashes, *set.Set for sets; the other
 	// types come later in phase 2.
 	Value any
 	// LRU is the last access time in seconds (24-bit wrap-around clock,
@@ -66,3 +69,9 @@ func NewHash(h map[string][]byte) *Object { return &Object{Type: TypeHash, Value
 
 // Hash returns the value of a hash object.
 func (o *Object) Hash() map[string][]byte { return o.Value.(map[string][]byte) }
+
+// NewSet returns a set object holding s.
+func NewSet(s *set.Set) *Object { return &Object{Type: TypeSet, Value: s} }
+
+// Set returns the value of a set object.
+func (o *Object) Set() *set.Set { return o.Value.(*set.Set) }
