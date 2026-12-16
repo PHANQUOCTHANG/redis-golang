@@ -31,17 +31,23 @@ func TestActiveExpireDeletesUnreadKeys(t *testing.T) {
 
 	const budget = 25 * time.Millisecond
 	now := t0 + 200
-	deleted, cycles := 0, 0
+	// One sample round past the budget is allowed, plus scheduler noise.
+	const limit = budget + 20*time.Millisecond
+	deleted, cycles, over := 0, 0, 0
 	var worst time.Duration
 	for d.Len() > 2000 {
 		start := time.Now()
 		deleted += ks.ActiveExpireCycle(now, budget)
-		worst = max(worst, time.Since(start))
+		took := time.Since(start)
+		worst = max(worst, took)
+		if took > limit {
+			over++
+		}
 		if cycles++; cycles > 100_000 {
 			t.Fatalf("not converging: %d keys left", d.Len())
 		}
 	}
-	t.Logf("%d keys deleted in %d cycles, slowest cycle %v", deleted, cycles, worst)
+	t.Logf("%d keys deleted in %d cycles, slowest cycle %v, %d over %v", deleted, cycles, worst, over, limit)
 
 	if deleted != n || ks.Stats.ExpiredKeys != n {
 		t.Fatalf("deleted %d, expired_keys %d, want %d", deleted, ks.Stats.ExpiredKeys, n)
@@ -49,9 +55,12 @@ func TestActiveExpireDeletesUnreadKeys(t *testing.T) {
 	if d.Len() != 2000 || d.ExpiresLen() != 1000 {
 		t.Fatalf("live keys touched: len %d, expires %d", d.Len(), d.ExpiresLen())
 	}
-	// One sample round past the budget is allowed, plus scheduler noise.
-	if worst > budget+20*time.Millisecond {
-		t.Fatalf("slowest cycle %v, budget %v", worst, budget)
+	// The wall clock also counts GC pauses and preemption, which the cycle
+	// cannot control: with 1M keys on the heap under -race on a 2-core CI
+	// runner one cycle took 53ms. A few such outliers are fine; a cycle
+	// that ignores its budget would overrun on most cycles.
+	if over > max(1, cycles/100) {
+		t.Fatalf("%d of %d cycles took over %v (slowest %v)", over, cycles, limit, worst)
 	}
 }
 
