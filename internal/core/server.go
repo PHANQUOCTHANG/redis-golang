@@ -20,6 +20,12 @@ import (
 
 // Config holds the server settings.
 type Config struct {
+	// ConfigFile is the redis.conf the configuration was read from, if any.
+	ConfigFile string
+	// LogLevel is the log level name (loglevel); cmd/redis-server builds
+	// the logger from it.
+	LogLevel string
+
 	Bind string
 	Port int
 	// MaxBatch caps the pipelined commands one event may carry.
@@ -35,8 +41,8 @@ type Config struct {
 	// Hz is how many times per second the cron runs (active expiration ...).
 	Hz int
 	// RequirePass is the password of the "default" user (requirepass);
-	// empty: none. For now only HELLO AUTH checks it: the AUTH command and
-	// refusing commands with NOAUTH come in phase 5.
+	// empty: none. CONFIG SET may change it: connections already
+	// authenticated stay so.
 	RequirePass string
 
 	// Persistence.
@@ -91,6 +97,7 @@ type Config struct {
 // (cmd/redis-server) turns on Redis' defaults.
 func DefaultConfig() Config {
 	return Config{
+		LogLevel: "notice",
 		Bind:     "127.0.0.1",
 		Port:     6380,
 		MaxBatch: 1024,
@@ -224,6 +231,7 @@ func New(cfg Config, log *slog.Logger) *Server {
 	s.registerWatchCommands()
 	s.registerPubSubCommands()
 	s.registerConnectionCommands()
+	s.registerConfigCommands()
 	s.ctx.Authenticate = s.authenticate
 	return s
 }
