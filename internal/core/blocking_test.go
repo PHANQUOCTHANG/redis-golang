@@ -113,8 +113,9 @@ func TestBlockingTimeout(t *testing.T) {
 	}{
 		{[]string{"BLPOP", "q", "0.1"}, "*nil"},
 		{[]string{"BRPOP", "q", "r", "0.1"}, "*nil"},
-		{[]string{"BLMOVE", "q", "d", "LEFT", "RIGHT", "0.1"}, "$nil"},
-		{[]string{"BRPOPLPUSH", "q", "d", "0.1"}, "$nil"},
+		// A null array even for the commands that reply with a bulk.
+		{[]string{"BLMOVE", "q", "d", "LEFT", "RIGHT", "0.1"}, "*nil"},
+		{[]string{"BRPOPLPUSH", "q", "d", "0.1"}, "*nil"},
 	} {
 		start := time.Now()
 		got := c.do(tc.args...)
