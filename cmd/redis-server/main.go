@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/PHANQUOCTHANG/redis-golang/internal/core"
+	"github.com/PHANQUOCTHANG/redis-golang/internal/db"
 	"github.com/PHANQUOCTHANG/redis-golang/internal/network"
 	"github.com/PHANQUOCTHANG/redis-golang/internal/persistence/aof"
 )
@@ -56,6 +57,14 @@ func main() {
 	flag.Func("client-output-buffer-limit",
 		`"<class> <hard> <soft> <seconds>", class normal or pubsub, e.g. "pubsub 32mb 8mb 60"; may be repeated`,
 		func(v string) error { return parseOutputLimit(&cfg, v) })
+	flag.Func("maxmemory-policy", "noeviction, allkeys-lru, allkeys-lfu, allkeys-random, volatile-lru, volatile-lfu, volatile-random or volatile-ttl (default noeviction)",
+		func(v string) error {
+			p, err := db.ParsePolicy(strings.ToLower(v))
+			cfg.MaxMemoryPolicy = p
+			return err
+		})
+	flag.IntVar(&cfg.LFULogFactor, "lfu-log-factor", cfg.LFULogFactor, "how slowly the LFU counter grows")
+	flag.IntVar(&cfg.LFUDecayTime, "lfu-decay-time", cfg.LFUDecayTime, "minutes without access that cost the LFU counter one (0: no decay)")
 	flag.Parse()
 
 	var level slog.Level

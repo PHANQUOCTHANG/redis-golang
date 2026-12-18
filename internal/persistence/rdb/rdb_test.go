@@ -94,7 +94,7 @@ func decodeAll(data []byte) (*db.Keyspace, error) {
 		if e.DB < 0 || e.DB >= ks.Count() {
 			return nil, fmt.Errorf("bad db %d", e.DB)
 		}
-		ks.DB(e.DB).Restore(e.Key, db.ObjectFromSnapshot(e.Type, e.Str, e.Value), e.Expire)
+		ks.DB(e.DB).Restore(e.Key, db.ObjectFromSnapshot(e.Type, e.Str, e.Value), e.Expire, 0)
 	}
 }
 

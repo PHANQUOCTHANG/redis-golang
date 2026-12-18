@@ -67,6 +67,17 @@ type Config struct {
 	// below this size in bytes.
 	AutoAOFRewritePercentage int
 	AutoAOFRewriteMinSize    int64
+
+	// Memory.
+
+	// MaxMemoryPolicy picks the keys to evict over maxmemory; with an LFU
+	// policy, accesses update a frequency counter instead of the last
+	// access time (OBJECT FREQ instead of OBJECT IDLETIME).
+	MaxMemoryPolicy db.Policy
+	// LFULogFactor and LFUDecayTime tune the LFU counter: how fast it
+	// saturates, and how many minutes without access cost it one.
+	LFULogFactor int
+	LFUDecayTime int
 }
 
 // DefaultConfig: port 6380 so a real Redis can keep 6379; bound to loopback
@@ -94,6 +105,10 @@ func DefaultConfig() Config {
 		StopWritesOnBgsaveError:  true,
 		AutoAOFRewritePercentage: 100,
 		AutoAOFRewriteMinSize:    64 << 20,
+
+		MaxMemoryPolicy: db.NoEviction,
+		LFULogFactor:    db.DefaultLFULogFactor,
+		LFUDecayTime:    db.DefaultLFUDecayTime,
 	}
 }
 
@@ -190,6 +205,7 @@ func New(cfg Config, log *slog.Logger) *Server {
 		serveDone:   make(chan struct{}),
 		done:        make(chan struct{}),
 	}
+	s.applyMemoryConfig()
 	s.keyspace.SetHooks(db.Hooks{
 		Expired:  s.keyExpired,
 		Modified: s.keyModified,

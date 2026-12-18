@@ -48,7 +48,7 @@ func (d *DB) LookupRead(key []byte, now int64) *Object {
 		return nil
 	}
 	d.stats.KeyspaceHits++
-	o.LRU = LRUClock(now)
+	d.ks.accessed(o, now)
 	return o
 }
 
@@ -76,7 +76,7 @@ func (d *DB) Peek(key []byte, now int64) *Object {
 func (d *DB) LookupWrite(key []byte, now int64) *Object {
 	o := d.lookup(key, now)
 	if o != nil {
-		o.LRU = LRUClock(now)
+		d.ks.accessed(o, now)
 	}
 	return o
 }
@@ -133,7 +133,11 @@ func (d *DB) IsExpired(key []byte, now int64) bool {
 // deleted, so KEEPTTL never revives an old expire time.
 func (d *DB) SetKey(key []byte, o *Object, keepTTL bool, now int64) {
 	d.expireIfNeeded(key, now)
-	o.LRU = LRUClock(now)
+	if old, ok := d.dict.Get(key); ok && d.ks.LFU && old != o {
+		o.LRU = old.LRU // an overwrite keeps the access counter, as in Redis
+	} else {
+		d.ks.created(o, now)
+	}
 	d.store(string(key), o)
 	if !keepTTL {
 		d.dropTTL(key)
@@ -307,6 +311,13 @@ type Keyspace struct {
 	// that wrote the file decided when keys expired (the DEL is in the file).
 	Loading bool
 
+	// LFU is set when the maxmemory policy is an LFU one: accesses then
+	// update a frequency counter instead of the last access time.
+	// LFULogFactor and LFUDecayTime tune the counter (see lru.go).
+	LFU          bool
+	LFULogFactor int
+	LFUDecayTime int
+
 	hooks Hooks
 
 	expireCursor int      // database where the next active expire cycle starts
@@ -315,7 +326,7 @@ type Keyspace struct {
 
 // NewKeyspace returns n empty databases (Redis' default is 16).
 func NewKeyspace(n int) *Keyspace {
-	ks := &Keyspace{dbs: make([]*DB, n)}
+	ks := &Keyspace{dbs: make([]*DB, n), LFULogFactor: DefaultLFULogFactor, LFUDecayTime: DefaultLFUDecayTime}
 	for i := range ks.dbs {
 		ks.dbs[i] = newDB(i, ks)
 	}

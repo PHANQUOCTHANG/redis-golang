@@ -251,7 +251,7 @@ func (r *rdbSource) step(s *Server, deadline time.Time) (bool, error) {
 		if r.skipExpired && e.Expire >= 0 && e.Expire < now {
 			continue
 		}
-		s.keyspace.DB(e.DB).Restore(e.Key, db.ObjectFromSnapshot(e.Type, e.Str, e.Value), e.Expire)
+		s.keyspace.DB(e.DB).Restore(e.Key, db.ObjectFromSnapshot(e.Type, e.Str, e.Value), e.Expire, time.Now().UnixMilli())
 	}
 }
 
