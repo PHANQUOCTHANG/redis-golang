@@ -112,6 +112,7 @@ func (s *Server) infoClients(b *infoBuilder) {
 		}
 	}
 	b.field("connected_clients", len(s.clients))
+	b.field("maxclients", s.cfg.MaxClients)
 	b.field("blocked_clients", len(s.blocking.clients))
 	b.field("pubsub_clients", pubsub)
 	b.field("watching_clients", watching)

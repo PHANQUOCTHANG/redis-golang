@@ -103,6 +103,8 @@ func configParams() []*configParam {
 				c.SlowlogLogSlowerThan = n
 				return nil
 			}, mutable: true},
+		intParam("maxclients", func(c *Config) *int { return &c.MaxClients }, 1, maxClientsLimit, true),
+		intParam("timeout", func(c *Config) *int { return &c.Timeout }, 0, math.MaxInt32, true),
 		withApply(intParam("slowlog-max-len", func(c *Config) *int { return &c.SlowlogMaxLen }, 0, math.MaxInt, true),
 			func(s *Server) { s.trimSlowlog() }),
 

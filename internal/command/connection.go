@@ -127,7 +127,7 @@ func hello(c *Ctx, args [][]byte) {
 		return
 	}
 	if setName {
-		if !validClientName(name) {
+		if !ValidClientName(name) {
 			c.Reply.Error("ERR Client names cannot contain spaces, newlines or special characters.")
 			return
 		}
@@ -168,8 +168,9 @@ func (c *Ctx) authenticate(user, pass []byte) bool {
 	return string(user) == "default"
 }
 
-// validClientName: printable ASCII without spaces, as Redis requires.
-func validClientName(name []byte) bool {
+// ValidClientName: printable ASCII without spaces, as Redis requires of
+// client names (HELLO SETNAME, CLIENT SETNAME) and library names.
+func ValidClientName(name []byte) bool {
 	for _, ch := range name {
 		if ch < '!' || ch > '~' {
 			return false

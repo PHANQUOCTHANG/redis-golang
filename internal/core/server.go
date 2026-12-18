@@ -44,6 +44,12 @@ type Config struct {
 	// empty: none. CONFIG SET may change it: connections already
 	// authenticated stay so.
 	RequirePass string
+	// MaxClients is how many clients may be connected at once
+	// (maxclients); more are refused with an error.
+	MaxClients int
+	// Timeout closes the clients idle for that many seconds (timeout);
+	// 0: never.
+	Timeout int
 
 	// Persistence.
 
@@ -114,6 +120,7 @@ func DefaultConfig() Config {
 		OutputLimitPubSub: network.OutputLimit{Class: "pubsub", Hard: 32 << 20, Soft: 8 << 20, SoftFor: 60 * time.Second},
 		Databases:         16,
 		Hz:                10,
+		MaxClients:        10000,
 		Dir:               ".",
 		AppendFilename:    "appendonly.aof",
 		AppendDirname:     "appendonlydir",
@@ -247,6 +254,7 @@ func New(cfg Config, log *slog.Logger) *Server {
 	s.registerConfigCommands()
 	s.registerInfoCommand()
 	s.registerSlowlogCommand()
+	s.registerClientCommand()
 	s.ctx.Authenticate = s.authenticate
 	return s
 }
@@ -424,14 +432,7 @@ func (s *Server) drainEvents() {
 func (s *Server) handle(ev network.Event) {
 	switch ev.Kind {
 	case network.EventOpen:
-		c := command.NewClient(ev.Conn.ID())
-		c.Authenticated = s.cfg.RequirePass == ""
-		c.Addr = ev.Conn.RemoteAddr().String()
-		c.Created = time.Now().UnixMilli()
-		c.LastActive = c.Created
-		s.stats.connections++
-		s.clients[ev.Conn] = c
-		s.connOf[c] = ev.Conn
+		s.acceptClient(ev.Conn)
 
 	case network.EventClose:
 		c := s.clients[ev.Conn]

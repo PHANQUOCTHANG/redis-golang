@@ -7,6 +7,8 @@ import "github.com/PHANQUOCTHANG/redis-golang/internal/resp"
 type Client struct {
 	ID   uint64
 	Name string
+	// LibName and LibVer name the client library (CLIENT SETINFO).
+	LibName, LibVer string
 	// Addr is the peer address, "ip:port" (SLOWLOG, CLIENT LIST).
 	Addr string
 	// Created and LastActive are unix ms: when the connection was opened

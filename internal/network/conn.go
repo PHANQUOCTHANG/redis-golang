@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/PHANQUOCTHANG/redis-golang/internal/resp"
@@ -22,6 +23,7 @@ import (
 type Conn struct {
 	id  uint64
 	nc  net.Conn
+	fd  int64
 	log *slog.Logger
 
 	mu         sync.Mutex
@@ -43,6 +45,37 @@ func (c *Conn) ID() uint64 { return c.id }
 
 // RemoteAddr returns the peer address.
 func (c *Conn) RemoteAddr() net.Addr { return c.nc.RemoteAddr() }
+
+// LocalAddr returns the server side address of the connection.
+func (c *Conn) LocalAddr() net.Addr { return c.nc.LocalAddr() }
+
+// FD is the socket's file descriptor (a SOCKET handle on Windows), or -1
+// if it is not known. CLIENT LIST reports it.
+func (c *Conn) FD() int64 { return c.fd }
+
+// Queued is the number of reply bytes not sent yet (CLIENT LIST omem).
+func (c *Conn) Queued() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.pending) + c.inflight
+}
+
+// socketFD reads the descriptor of nc once, when the connection starts.
+func socketFD(nc net.Conn) int64 {
+	sc, ok := nc.(syscall.Conn)
+	if !ok {
+		return -1
+	}
+	raw, err := sc.SyscallConn()
+	if err != nil {
+		return -1
+	}
+	fd := int64(-1)
+	if raw.Control(func(f uintptr) { fd = int64(f) }) != nil {
+		return -1
+	}
+	return fd
+}
 
 // OutputLimit bounds the reply bytes a client may leave unread, like
 // Redis' client-output-buffer-limit. Past Hard bytes the client is

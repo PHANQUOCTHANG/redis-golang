@@ -116,6 +116,7 @@ func (l *Listener) start(nc net.Conn) {
 	c := &Conn{
 		id:    l.nextID.Add(1),
 		nc:    nc,
+		fd:    socketFD(nc),
 		log:   l.opts.Logger,
 		limit: l.opts.OutputLimit,
 		wake:  make(chan struct{}, 1),
