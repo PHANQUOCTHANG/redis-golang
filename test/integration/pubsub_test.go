@@ -22,6 +22,11 @@ func TestPubSubWithGoRedis(t *testing.T) {
 	if err := sub.PSubscribe(ctx, pat); err != nil {
 		t.Fatal(err)
 	}
+	// PSubscribe only sends the command: wait for its confirmation, or
+	// the PUBLISH below may reach the server first.
+	if _, err := sub.Receive(ctx); err != nil {
+		t.Fatal(err)
+	}
 	msgs := sub.Channel()
 
 	if n := rdb.Publish(ctx, ch, "hello").Val(); n != 1 {
