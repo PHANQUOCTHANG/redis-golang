@@ -122,7 +122,7 @@ Cột **Bài toán khó** là thứ cần hiểu sâu và là chất liệu đ�
 
 | ID | Feature | Nghiệp vụ chính | Bài toán khó | Kiểm chứng (DoD) | Giờ | Tuần | TT | Tham chiếu |
 |---|---|---|---|---|---|---|---|---|
-| F5.1 | Ước lượng bộ nhớ | Cộng/trừ theo từng object; `MEMORY USAGE key`; `INFO memory` dùng `runtime.ReadMemStats` | **Go có GC** nên không đo chính xác được: ước lượng để ra quyết định, số liệu runtime để hiển thị | So sánh ước lượng với RSS thực tế | 6 | W12 | ☐ | §4.6 |
+| F5.1 | Ước lượng bộ nhớ | Cộng/trừ theo từng object; `MEMORY USAGE key`; `INFO memory` dùng `runtime.ReadMemStats` | **Go có GC** nên không đo chính xác được: ước lượng để ra quyết định, số liệu runtime để hiển thị | So sánh ước lượng với RSS thực tế | 6 | W12 | ☑ | §4.6 |
 | F5.2 | maxmemory + eviction | 8 policy: `noeviction`, `allkeys/volatile-lru`, `allkeys/volatile-lfu`, `allkeys/volatile-random`, `volatile-ttl`; lỗi `OOM`; key bị loại → **propagate `DEL`**, chạm WATCH, tăng `evicted_keys` | **Xấp xỉ bằng lấy mẫu** (`maxmemory-samples`) + eviction pool, không giữ danh sách LRU toàn cục | `maxmemory 100mb` + ghi liên tục → bộ nhớ ổn định; replay AOF không làm key đã bị loại "sống lại" | 7 | W12 | ☐ | §4.6, §4.10 |
 | F5.3 | LRU clock + LFU + OBJECT | Đồng hồ LRU 24 bit; bộ đếm LFU logarit 8 bit + giảm dần; `OBJECT ENCODING/IDLETIME/FREQ` | `lfu-log-factor`, `lfu-decay-time` | Dùng `OBJECT FREQ/IDLETIME` kiểm chứng: key nóng sống sót, key nguội bị loại trước | 6 | W12 | ☐ | §4.6 |
 | F5.4 | Config | Đọc file kiểu `redis.conf`, flag ghi đè; `CONFIG GET pattern` / `CONFIG SET` | Tham số nào đổi được lúc đang chạy | Integration test | 4 | W13 | ☐ | §4.14 |

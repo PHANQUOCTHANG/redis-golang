@@ -14,5 +14,6 @@ func Builtin() *Registry {
 	registerSet(r)
 	registerZSet(r)
 	registerScan(r)
+	registerMemory(r)
 	return r
 }
