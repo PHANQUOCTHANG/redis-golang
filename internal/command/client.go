@@ -29,6 +29,10 @@ type Client struct {
 	// Sub holds the channels and patterns subscribed to (Pub/Sub).
 	Sub Subscriptions
 
+	// Block is set by a blocking command that found nothing to serve; the
+	// executor takes it and blocks the client (see Ctx.BlockOn).
+	Block *BlockRequest
+
 	// DenyBlocking is set while a command must not block the client:
 	// inside EXEC, while the AOF is replayed. A blocking command then
 	// behaves as if its timeout expired at once.

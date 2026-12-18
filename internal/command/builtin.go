@@ -9,6 +9,7 @@ func Builtin() *Registry {
 	registerExpire(r)
 	registerKeys(r)
 	registerList(r)
+	registerBlocking(r)
 	registerHash(r)
 	registerSet(r)
 	registerZSet(r)

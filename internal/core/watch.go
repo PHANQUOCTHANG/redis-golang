@@ -73,6 +73,7 @@ func (s *Server) unwatchAll(c *command.Client) {
 // keyModified is the keyspace's Modified hook: every client watching the
 // key will fail its EXEC.
 func (s *Server) keyModified(dbID int, key []byte) {
+	s.signalReady(dbID, key)
 	if len(s.watched) == 0 {
 		return
 	}
@@ -148,6 +149,7 @@ func (s *Server) freeClient(c *command.Client) {
 	c.Tx.Reset()
 	s.unsubscribe(c, nil, false, false)
 	s.unsubscribe(c, nil, true, false)
+	s.freeBlocked(c)
 	delete(s.connOf, c)
 }
 

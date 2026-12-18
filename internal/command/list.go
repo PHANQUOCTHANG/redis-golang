@@ -507,19 +507,20 @@ func rpoplpush(c *Ctx, args [][]byte) {
 	moveGeneric(c, args[1], args[2], false, true)
 }
 
-func moveGeneric(c *Ctx, srcKey, dstKey []byte, fromFront, toFront bool) {
+// moveGeneric is LMOVE; it reports whether an element moved.
+func moveGeneric(c *Ctx, srcKey, dstKey []byte, fromFront, toFront bool) bool {
 	src, ok := lookupList(c, srcKey, true)
 	if !ok {
-		return
+		return false
 	}
 	if src == nil {
 		c.Reply.NullBulk()
-		return
+		return false
 	}
 	// The destination type is checked before anything is popped.
 	dst, ok := lookupList(c, dstKey, true)
 	if !ok {
-		return
+		return false
 	}
 	v := pop(src, fromFront)
 	if dst == nil {
@@ -535,4 +536,5 @@ func moveGeneric(c *Ctx, srcKey, dstKey []byte, fromFront, toFront bool) {
 	c.DB.Touch(srcKey)
 	deleteIfEmpty(c, srcKey, src)
 	c.Reply.Bulk(v)
+	return true
 }

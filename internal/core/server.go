@@ -111,6 +111,8 @@ type Server struct {
 	// watched maps each watched key to the clients watching it.
 	watched map[watchKey][]*command.Client
 	pubsub  pubsub
+	// blocking holds the clients parked by blocking commands (BLPOP ...).
+	blocking blockingState
 	// connOf finds the connection of a client, to hand it replies that
 	// are not answers to its own commands (Pub/Sub messages).
 	connOf map[*command.Client]*network.Conn
@@ -173,6 +175,7 @@ func New(cfg Config, log *slog.Logger) *Server {
 		clients:     make(map[*network.Conn]*command.Client),
 		watched:     make(map[watchKey][]*command.Client),
 		connOf:      make(map[*command.Client]*network.Conn),
+		blocking:    newBlockingState(),
 		loadClient:  command.NewClient(0),
 		bgDone:      make(chan bgResult, 1),
 		shutdownReq: make(chan shutdownRequest),
@@ -315,10 +318,13 @@ func (s *Server) run() {
 			req.reply <- s.prepareForShutdown(req.opts)
 		case fn := <-s.tasks:
 			fn()
+		case <-s.blocking.timer.C:
+			s.blockTimeouts()
 		case <-s.stop:
 			return
 		}
 		s.beforeSleep()
+		s.armBlockTimer()
 		s.closeIfShuttingDown()
 	}
 }
@@ -388,21 +394,40 @@ func (s *Server) handle(ev network.Event) {
 		if c == nil || s.shuttingDown {
 			return
 		}
-		for _, args := range ev.Commands {
-			if c.CloseAfterReply || s.shuttingDown {
-				break
-			}
-			s.call(c, args)
-		}
-		if ev.Err != nil && !c.CloseAfterReply {
-			c.Reply.Error("ERR " + ev.Err.Error())
-			c.CloseAfterReply = true
-		}
+		s.runCommands(c, ev.Commands, ev.Err)
 		if !c.ReplyPending {
 			c.ReplyPending = true
 			s.pending = append(s.pending, pendingReply{conn: ev.Conn, c: c})
 		}
 	}
+}
+
+// runCommands runs a client's commands in order. protoErr is a protocol
+// error found after them: it is answered after their replies, then the
+// connection closes. If a command blocks the client, the commands after
+// it (and protoErr) wait until it is unblocked.
+func (s *Server) runCommands(c *command.Client, cmds [][][]byte, protoErr error) {
+	for i, args := range cmds {
+		if c.CloseAfterReply || s.shuttingDown {
+			return
+		}
+		if b := s.blocking.clients[c]; b != nil {
+			b.deferred = append(b.deferred, cmds[i:]...)
+			b.deferredErr = protoErr
+			return
+		}
+		s.call(c, args)
+		s.handleReadyKeys()
+	}
+	if protoErr == nil || c.CloseAfterReply {
+		return
+	}
+	if b := s.blocking.clients[c]; b != nil {
+		b.deferredErr = protoErr
+		return
+	}
+	c.Reply.Error("ERR " + protoErr.Error())
+	c.CloseAfterReply = true
 }
 
 // beforeSleep runs at the end of every loop iteration, like Redis'
