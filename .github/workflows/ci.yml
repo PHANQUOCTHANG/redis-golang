@@ -6,6 +6,21 @@ on:
   pull_request:
 
 jobs:
+  # main is production: it only takes pull requests from development.
+  # Every other branch goes into development through a pull request.
+  branch-flow:
+    if: github.event_name == 'pull_request' && github.base_ref == 'main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: pull requests into main come from development
+        env:
+          HEAD: ${{ github.head_ref }}
+        run: |
+          if [ "$HEAD" != development ]; then
+            echo "::error::main only takes pull requests from development, not from '$HEAD'. Open the pull request against development."
+            exit 1
+          fi
+
   test:
     runs-on: ubuntu-latest
     steps:
