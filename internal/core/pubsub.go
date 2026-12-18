@@ -71,6 +71,7 @@ func (s *Server) subscribeCommand(c *command.Ctx, args [][]byte) {
 		}
 		replySubscription(c.Client, "subscribe", ch)
 	}
+	s.updateClientClass(c.Client)
 }
 
 // PSUBSCRIBE pattern [pattern ...]
@@ -82,16 +83,33 @@ func (s *Server) psubscribeCommand(c *command.Ctx, args [][]byte) {
 		}
 		replySubscription(c.Client, "psubscribe", p)
 	}
+	s.updateClientClass(c.Client)
 }
 
 // UNSUBSCRIBE [channel ...]: without arguments, from every channel.
 func (s *Server) unsubscribeCommand(c *command.Ctx, args [][]byte) {
 	s.unsubscribe(c.Client, args[1:], false, true)
+	s.updateClientClass(c.Client)
 }
 
 // PUNSUBSCRIBE [pattern ...]: without arguments, from every pattern.
 func (s *Server) punsubscribeCommand(c *command.Ctx, args [][]byte) {
 	s.unsubscribe(c.Client, args[1:], true, true)
+	s.updateClientClass(c.Client)
+}
+
+// updateClientClass gives a client the output buffer limit of its class:
+// pubsub while it has a subscription, normal otherwise.
+func (s *Server) updateClientClass(c *command.Client) {
+	conn := s.connOf[c]
+	if conn == nil {
+		return
+	}
+	if c.Sub.Count() > 0 {
+		conn.SetOutputLimit(s.cfg.OutputLimitPubSub)
+	} else {
+		conn.SetOutputLimit(s.cfg.OutputLimitNormal)
+	}
 }
 
 // unsubscribe removes c from the given channels (or patterns), from all

@@ -40,9 +40,9 @@ type Options struct {
 	// MaxBatch caps the commands sent to the executor in one event, so one
 	// client with a deep pipeline cannot starve the others.
 	MaxBatch int
-	// OutputLimit is the most reply bytes queued for a client before it is
-	// disconnected; 0 means no limit.
-	OutputLimit int
+	// OutputLimit is the output buffer limit of a new connection (the
+	// normal client class); the executor changes it with the class.
+	OutputLimit OutputLimit
 	Logger      *slog.Logger
 }
 
@@ -114,12 +114,12 @@ func (l *Listener) Serve() error {
 
 func (l *Listener) start(nc net.Conn) {
 	c := &Conn{
-		id:          l.nextID.Add(1),
-		nc:          nc,
-		log:         l.opts.Logger,
-		outputLimit: l.opts.OutputLimit,
-		wake:        make(chan struct{}, 1),
-		quit:        make(chan struct{}),
+		id:    l.nextID.Add(1),
+		nc:    nc,
+		log:   l.opts.Logger,
+		limit: l.opts.OutputLimit,
+		wake:  make(chan struct{}, 1),
+		quit:  make(chan struct{}),
 	}
 	l.mu.Lock()
 	if l.closed {

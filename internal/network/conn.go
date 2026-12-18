@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net"
 	"sync"
+	"time"
 
 	"github.com/PHANQUOCTHANG/redis-golang/internal/resp"
 )
@@ -23,12 +24,13 @@ type Conn struct {
 	nc  net.Conn
 	log *slog.Logger
 
-	outputLimit int
-
 	mu         sync.Mutex
-	pending    []byte // replies waiting for the writer goroutine
-	spare      []byte // buffer the writer gives back, reused for pending
-	closeAfter bool   // close once pending is flushed (QUIT, protocol error)
+	limit      OutputLimit
+	softSince  time.Time // when the queue went over the soft limit; zero: under it
+	pending    []byte    // replies waiting for the writer goroutine
+	inflight   int       // bytes the writer goroutine is sending right now
+	spare      []byte    // buffer the writer gives back, reused for pending
+	closeAfter bool      // close once pending is flushed (QUIT, protocol error)
 	closed     bool
 
 	wake      chan struct{} // capacity 1: "pending has data or closeAfter changed"
@@ -42,9 +44,47 @@ func (c *Conn) ID() uint64 { return c.id }
 // RemoteAddr returns the peer address.
 func (c *Conn) RemoteAddr() net.Addr { return c.nc.RemoteAddr() }
 
+// OutputLimit bounds the reply bytes a client may leave unread, like
+// Redis' client-output-buffer-limit. Past Hard bytes the client is
+// disconnected at once; past Soft bytes it is disconnected if it stays
+// above for longer than SoftFor. A zero Hard or Soft disables that bound.
+type OutputLimit struct {
+	Class   string // client class, for the log: normal, pubsub
+	Hard    int
+	Soft    int
+	SoftFor time.Duration
+}
+
+// exceeded reports whether a queue of size bytes breaks the limit at now.
+// softSince is the time the queue went over the soft limit (zero if not);
+// it is updated.
+func (l OutputLimit) exceeded(size int, now time.Time, softSince *time.Time) bool {
+	if l.Hard > 0 && size > l.Hard {
+		return true
+	}
+	if l.Soft <= 0 || size <= l.Soft {
+		*softSince = time.Time{}
+		return false
+	}
+	if softSince.IsZero() {
+		*softSince = now
+		return false
+	}
+	return now.Sub(*softSince) > l.SoftFor
+}
+
+// SetOutputLimit changes the limit, when the client changes class (it
+// subscribes to a channel ...). It applies from the next Write.
+func (c *Conn) SetOutputLimit(l OutputLimit) {
+	c.mu.Lock()
+	c.limit = l
+	c.mu.Unlock()
+}
+
 // Write queues reply bytes for the client. It copies b, never blocks, and
 // reports false if the connection is closed or was just closed because its
-// output queue exceeded the limit.
+// output queue exceeded the limit. The queue counts the bytes being sent,
+// too: a client that does not read leaves them in memory as well.
 func (c *Conn) Write(b []byte) bool {
 	if len(b) == 0 {
 		return true
@@ -54,9 +94,12 @@ func (c *Conn) Write(b []byte) bool {
 		c.mu.Unlock()
 		return false
 	}
-	if c.outputLimit > 0 && len(c.pending)+len(b) > c.outputLimit {
+	size := len(c.pending) + c.inflight + len(b)
+	if c.limit.exceeded(size, time.Now(), &c.softSince) {
+		limit := c.limit
 		c.mu.Unlock()
-		c.log.Warn("closing client: output buffer limit reached", "id", c.id, "limit", c.outputLimit)
+		c.log.Warn("closing client: output buffer limit reached",
+			"id", c.id, "class", limit.Class, "queued", size, "hard", limit.Hard, "soft", limit.Soft)
 		c.Close()
 		return false
 	}
@@ -118,6 +161,7 @@ func (c *Conn) writeLoop() {
 			}
 			buf := c.pending
 			c.pending, c.spare = c.spare[:0], nil
+			c.inflight = len(buf)
 			c.mu.Unlock()
 
 			if _, err := c.nc.Write(buf); err != nil {
@@ -126,6 +170,7 @@ func (c *Conn) writeLoop() {
 			}
 
 			c.mu.Lock()
+			c.inflight = 0
 			if cap(buf) <= maxSpareBuffer {
 				c.spare = buf[:0]
 			}
