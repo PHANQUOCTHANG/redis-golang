@@ -24,9 +24,12 @@ type Config struct {
 	Port int
 	// MaxBatch caps the pipelined commands one event may carry.
 	MaxBatch int
-	// OutputLimit is the most reply bytes queued per client before it is
-	// disconnected (a hard limit; per-class limits come with pub/sub).
-	OutputLimit int
+	// OutputLimitNormal and OutputLimitPubSub are the output buffer
+	// limits of normal clients and of clients subscribed to Pub/Sub
+	// (client-output-buffer-limit). A subscriber that does not read its
+	// messages is disconnected instead of making the server hold them.
+	OutputLimitNormal network.OutputLimit
+	OutputLimitPubSub network.OutputLimit
 	// Databases is the number of numbered databases (SELECT 0..n-1).
 	Databases int
 	// Hz is how many times per second the cron runs (active expiration ...).
@@ -67,18 +70,22 @@ type Config struct {
 // (cmd/redis-server) turns on Redis' defaults.
 func DefaultConfig() Config {
 	return Config{
-		Bind:             "127.0.0.1",
-		Port:             6380,
-		MaxBatch:         1024,
-		OutputLimit:      256 << 20,
-		Databases:        16,
-		Hz:               10,
-		Dir:              ".",
-		AppendFilename:   "appendonly.aof",
-		AppendDirname:    "appendonlydir",
-		AppendFsync:      aof.FsyncEverySec,
-		AOFLoadTruncated: true,
-		DBFilename:       "dump.rdb",
+		Bind:     "127.0.0.1",
+		Port:     6380,
+		MaxBatch: 1024,
+		// Redis sets no limit for normal clients; this server keeps a hard
+		// one until maxmemory exists, so one client cannot take all memory.
+		OutputLimitNormal: network.OutputLimit{Class: "normal", Hard: 256 << 20},
+		// Redis' default: pubsub 32mb 8mb 60.
+		OutputLimitPubSub: network.OutputLimit{Class: "pubsub", Hard: 32 << 20, Soft: 8 << 20, SoftFor: 60 * time.Second},
+		Databases:         16,
+		Hz:                10,
+		Dir:               ".",
+		AppendFilename:    "appendonly.aof",
+		AppendDirname:     "appendonlydir",
+		AppendFsync:       aof.FsyncEverySec,
+		AOFLoadTruncated:  true,
+		DBFilename:        "dump.rdb",
 
 		StopWritesOnBgsaveError:  true,
 		AutoAOFRewritePercentage: 100,
@@ -196,7 +203,7 @@ func (s *Server) Start() error {
 	addr := net.JoinHostPort(s.cfg.Bind, strconv.Itoa(s.cfg.Port))
 	ln, err := network.Listen(addr, s.events, network.Options{
 		MaxBatch:    s.cfg.MaxBatch,
-		OutputLimit: s.cfg.OutputLimit,
+		OutputLimit: s.cfg.OutputLimitNormal,
 		Logger:      s.log,
 	})
 	if err != nil {

@@ -254,7 +254,7 @@ func TestHalfCloseStillReplies(t *testing.T) {
 // A client that never reads is disconnected once its queued replies pass the
 // limit; the executor does not wait for it and other clients keep working.
 func TestOutputLimitDisconnectsSlowClient(t *testing.T) {
-	s := startServer(t, func(c *Config) { c.OutputLimit = 1 << 20 })
+	s := startServer(t, func(c *Config) { c.OutputLimitNormal.Hard = 1 << 20 })
 	slow := dial(t, s)
 	if err := slow.nc.(*net.TCPConn).SetReadBuffer(4 << 10); err != nil {
 		t.Fatal(err)
