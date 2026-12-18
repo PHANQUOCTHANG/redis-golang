@@ -26,7 +26,7 @@ func (s *Server) call(c *command.Client, args [][]byte) {
 		// EXEC is a write when the transaction holds one.
 		flags |= c.Tx.Flags
 	}
-	if s.cfg.MaxMemory > 0 && s.performEvictions() == evictFail && s.rejectOnOOM(c, cmd, flags) {
+	if s.cfg.MaxMemory > 0 && s.performEvictions() == evictFail && rejectOnOOM(flags) {
 		if cmd == s.execCmd && c.Tx.Active {
 			s.abortExec(c, errOOM)
 			return

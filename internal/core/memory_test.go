@@ -41,13 +41,17 @@ func TestNoEvictionRefusesWritesOverMaxMemory(t *testing.T) {
 			t.Fatalf("%q refused: %s", cmd, got)
 		}
 	}
-	// Inside MULTI, anything queued is refused, and EXEC aborts.
 	// DEL k0 freed one value: fill up again.
 	for j := 0; c.do("SET", "again"+strconv.Itoa(j), val) == "+OK"; j++ {
 	}
+	// Inside MULTI, a command that may grow memory is refused when queued,
+	// and EXEC aborts; a read is queued (Redis 7.4).
 	c.do("MULTI")
-	if got := c.do("GET", "k1"); got != "-"+errOOM {
+	if got := c.do("GET", "k1"); got != "+QUEUED" {
 		t.Fatalf("GET queued while OOM = %s", got)
+	}
+	if got := c.do("SET", "k1", "v"); got != "-"+errOOM {
+		t.Fatalf("SET queued while OOM = %s", got)
 	}
 	if got := c.do("EXEC"); !strings.HasPrefix(got, "-EXECABORT") {
 		t.Fatalf("EXEC = %s", got)

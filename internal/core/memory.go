@@ -69,21 +69,12 @@ func (s *Server) performEvictions() evictResult {
 	return evictOK
 }
 
-// rejectOnOOM reports whether cmd must be refused when memory is full: a
-// command that may grow memory, and anything queued in MULTI (the queue
-// itself takes memory), as in Redis.
-func (s *Server) rejectOnOOM(c *command.Client, cmd *command.Command, flags command.Flags) bool {
-	if flags&command.FlagDenyOOM != 0 {
-		return true
-	}
-	if !c.Tx.Active {
-		return false
-	}
-	switch cmd.FullName() {
-	case "exec", "discard", "quit", "reset":
-		return false
-	}
-	return true
+// rejectOnOOM reports whether a command with these flags is refused when
+// memory is full: one that may grow memory (DenyOOM). Inside MULTI such a
+// command is refused when queued (EXEC then aborts); others are queued, as
+// in Redis 7.4. EXEC itself carries the flags of its queued commands.
+func rejectOnOOM(flags command.Flags) bool {
+	return flags&command.FlagDenyOOM != 0
 }
 
 // keyEvicted is the keyspace's Evicted hook: propagate the deletion. The
