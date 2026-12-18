@@ -255,22 +255,45 @@ func TestRandom(t *testing.T) {
 	for i := range 10 {
 		d.Set(strconv.Itoa(i), i)
 	}
-	for range 100_000 {
+	for d.IsRehashing() {
+		d.rehash(1)
+	}
+	// Like Redis' dictGetRandomKey, Random picks a non-empty bucket, then a
+	// key in its chain: a key sharing its bucket with n-1 others has
+	// probability 1/(buckets × n). The hash seed changes on every run, so
+	// the expectation is taken from the table as it is laid out now.
+	want := map[string]float64{}
+	buckets := 0
+	for _, head := range d.ht[0] {
+		if head == nil {
+			continue
+		}
+		buckets++
+		n := 0
+		for e := head; e != nil; e = e.next {
+			n++
+		}
+		for e := head; e != nil; e = e.next {
+			want[e.key] = 1 / float64(n)
+		}
+	}
+	const draws = 100_000
+	for range draws {
 		k, v, _ := d.Random()
 		if strconv.Itoa(v) != k {
 			t.Fatalf("random %q → %d", k, v)
 		}
 		counts[k]++
 	}
-	// Not exactly uniform: a key sharing its bucket with others is picked
-	// less often. Chains stay short (at most ~1 key per bucket on
-	// average), so the bias is bounded.
 	if len(counts) != 10 {
 		t.Fatalf("only %d of 10 keys ever picked", len(counts))
 	}
 	for k, c := range counts {
-		if c < 4000 || c > 25000 {
-			t.Fatalf("key %s picked %d times of 100000, want ~10000", k, c)
+		// A key is expected at least ~3300 times (a chain of 5 or 6 keys
+		// next to single keys), so ±20% is more than 10 standard deviations.
+		exp := draws * want[k] / float64(buckets)
+		if math.Abs(float64(c)-exp) > exp/5 {
+			t.Fatalf("key %s picked %d times of %d, want ~%.0f", k, c, draws, exp)
 		}
 	}
 }
