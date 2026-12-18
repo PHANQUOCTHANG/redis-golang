@@ -48,6 +48,9 @@ func (n *Node) Next() *Node { return n.levels[0].forward }
 // Prev returns the preceding node in order, or nil at the start.
 func (n *Node) Prev() *Node { return n.backward }
 
+// Levels is the node's number of levels, for memory estimates.
+func (n *Node) Levels() int { return len(n.levels) }
+
 // before reports whether n sorts before (score, member).
 func (n *Node) before(score float64, member string) bool {
 	return n.Score < score || (n.Score == score && n.Member < member)

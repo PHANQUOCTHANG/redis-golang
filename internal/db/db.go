@@ -15,6 +15,7 @@ type Stats struct {
 	KeyspaceHits   int64
 	KeyspaceMisses int64
 	ExpiredKeys    int64
+	EvictedKeys    int64
 }
 
 // DB is one numbered database.
@@ -23,7 +24,10 @@ type DB struct {
 	dict    Table[*Object]
 	expires Table[int64] // key → absolute expire time, unix ms
 	ks      *Keyspace
-	stats   *Stats
+	// used is the estimated memory of the keys, values and expire times
+	// (see memory.go).
+	used  int64
+	stats *Stats
 }
 
 func newDB(id int, ks *Keyspace) *DB {
@@ -45,7 +49,7 @@ func (d *DB) LookupRead(key []byte, now int64) *Object {
 		return nil
 	}
 	d.stats.KeyspaceHits++
-	o.LRU = LRUClock(now)
+	d.ks.accessed(o, now)
 	return o
 }
 
@@ -73,7 +77,7 @@ func (d *DB) Peek(key []byte, now int64) *Object {
 func (d *DB) LookupWrite(key []byte, now int64) *Object {
 	o := d.lookup(key, now)
 	if o != nil {
-		o.LRU = LRUClock(now)
+		d.ks.accessed(o, now)
 	}
 	return o
 }
@@ -100,8 +104,7 @@ func (d *DB) expireIfNeeded(key []byte, now int64) bool {
 	if !ok || now <= when {
 		return false
 	}
-	d.dict.Delete(key)
-	d.expires.Delete(key)
+	d.remove(key)
 	d.stats.ExpiredKeys++
 	if d.ks.hooks.Expired != nil {
 		d.ks.hooks.Expired(d.ID, key)
@@ -131,13 +134,54 @@ func (d *DB) IsExpired(key []byte, now int64) bool {
 // deleted, so KEEPTTL never revives an old expire time.
 func (d *DB) SetKey(key []byte, o *Object, keepTTL bool, now int64) {
 	d.expireIfNeeded(key, now)
-	o.LRU = LRUClock(now)
-	d.dict.Set(string(key), o)
+	if old, ok := d.dict.Get(key); ok && d.ks.LFU && old != o {
+		o.LRU = old.LRU // an overwrite keeps the access counter, as in Redis
+	} else {
+		d.ks.created(o, now)
+	}
+	d.store(string(key), o)
 	if !keepTTL {
-		d.expires.Delete(key)
+		d.dropTTL(key)
 	}
 	d.ks.Dirty++
-	d.Touch(key)
+	d.signal(key)
+}
+
+// store puts o at key, replacing any value, and counts its memory.
+func (d *DB) store(key string, o *Object) {
+	if old, ok := d.dict.GetString(key); ok {
+		d.used -= old.mem
+	} else {
+		d.used += keyOverhead(key)
+	}
+	// o may still be stored under another key (RENAME stores it at the new
+	// key before deleting the old one): it is counted again here and
+	// uncounted when the old key goes.
+	o.mem = 0
+	d.account(o)
+	d.dict.Set(key, o)
+}
+
+// remove deletes key and its expire time, and uncounts their memory. It
+// reports whether the key was there.
+func (d *DB) remove(key []byte) bool {
+	o, ok := d.dict.Get(key)
+	if !ok {
+		return false
+	}
+	d.used -= o.mem + keyOverhead(string(key))
+	d.dict.Delete(key)
+	d.dropTTL(key)
+	return true
+}
+
+// dropTTL deletes the expire time of key, if any.
+func (d *DB) dropTTL(key []byte) bool {
+	if !d.expires.Delete(key) {
+		return false
+	}
+	d.used -= ttlOverhead(string(key))
+	return true
 }
 
 // Delete removes key and reports whether a live key was removed. An
@@ -146,20 +190,21 @@ func (d *DB) Delete(key []byte, now int64) bool {
 	if d.expireIfNeeded(key, now) {
 		return false
 	}
-	if !d.dict.Delete(key) {
+	if !d.remove(key) {
 		return false
 	}
-	d.expires.Delete(key)
 	d.ks.Dirty++
-	d.Touch(key)
+	d.signal(key)
 	return true
 }
 
 // SetExpire sets the absolute expire time (unix ms) of an existing key.
 func (d *DB) SetExpire(key []byte, when int64) {
-	d.expires.Set(string(key), when)
+	if d.expires.Set(string(key), when) {
+		d.used += ttlOverhead(string(key))
+	}
 	d.ks.Dirty++
-	d.Touch(key)
+	d.signal(key)
 }
 
 // Expire returns the expire time of key, ok=false if it has none.
@@ -169,20 +214,28 @@ func (d *DB) Expire(key []byte) (int64, bool) {
 
 // Persist removes the TTL of key and reports whether it had one.
 func (d *DB) Persist(key []byte) bool {
-	if !d.expires.Delete(key) {
+	if !d.dropTTL(key) {
 		return false
 	}
 	d.ks.Dirty++
-	d.Touch(key)
+	d.signal(key)
 	return true
 }
 
 // Touch reports that the value at key changed, like Redis'
-// signalModifiedKey: WATCH and blocked clients are told through the
-// Modified hook. Key-level changes (SetKey, Delete, SetExpire, Persist)
-// call it themselves; commands that change a value in place call it
-// through command.Ctx.Changed.
+// signalModifiedKey: its memory is counted again, and WATCH and blocked
+// clients are told through the Modified hook. Key-level changes (SetKey,
+// Delete, SetExpire, Persist) do this themselves; commands that change a
+// value in place call it through command.Ctx.Changed.
 func (d *DB) Touch(key []byte) {
+	if o, ok := d.dict.Get(key); ok {
+		d.account(o)
+	}
+	d.signal(key)
+}
+
+// signal tells the Modified hook that key changed.
+func (d *DB) signal(key []byte) {
 	if d.ks.hooks.Modified != nil {
 		d.ks.hooks.Modified(d.ID, key)
 	}
@@ -203,6 +256,7 @@ func (d *DB) Flush() int {
 	n := d.dict.Len()
 	d.dict.Clear()
 	d.expires.Clear()
+	d.used = 0
 	d.ks.Dirty += int64(n)
 	return n
 }
@@ -258,15 +312,24 @@ type Keyspace struct {
 	// that wrote the file decided when keys expired (the DEL is in the file).
 	Loading bool
 
+	// LFU is set when the maxmemory policy is an LFU one: accesses then
+	// update a frequency counter instead of the last access time.
+	// LFULogFactor and LFUDecayTime tune the counter (see lru.go).
+	LFU          bool
+	LFULogFactor int
+	LFUDecayTime int
+
 	hooks Hooks
 
 	expireCursor int      // database where the next active expire cycle starts
-	sampleBuf    []string // reused by the active expire cycle
+	sampleBuf    []string // reused by the active expire cycle and eviction
+	pool         evictionPool
+	randomCursor int // database where random eviction looks first
 }
 
 // NewKeyspace returns n empty databases (Redis' default is 16).
 func NewKeyspace(n int) *Keyspace {
-	ks := &Keyspace{dbs: make([]*DB, n)}
+	ks := &Keyspace{dbs: make([]*DB, n), LFULogFactor: DefaultLFULogFactor, LFUDecayTime: DefaultLFUDecayTime}
 	for i := range ks.dbs {
 		ks.dbs[i] = newDB(i, ks)
 	}
@@ -280,6 +343,9 @@ type Hooks struct {
 	// (lazy or active expiration). The executor propagates it as a DEL in
 	// the key's database.
 	Expired func(db int, key []byte)
+	// Evicted is called for every key deleted to free memory (maxmemory).
+	// The executor propagates it as a DEL, like an expired key.
+	Evicted func(db int, key []byte)
 	// Modified is called after a key's value changed (see DB.Touch).
 	Modified func(db int, key []byte)
 	// Flushing is called before every key of d is removed (FLUSHDB,

@@ -15,6 +15,12 @@ func (s *Server) serverCron() {
 	s.keyspace.ActiveExpireCycle(now, budget)
 	// Redis' activerehashing: 1ms per cron for resizes in progress.
 	s.keyspace.Rehash(time.Millisecond)
+	// Eviction that ran out of time in a command goes on here, even if no
+	// command comes.
+	s.performEvictions()
+	s.closeIdleClients(now)
+	s.stats.sampleOps(time.Now())
+	s.trackPeakMemory()
 	s.checkSavePoints(time.Now())
 	s.checkAutoRewrite()
 	s.startScheduledJobs()

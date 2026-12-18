@@ -80,11 +80,11 @@ func (s *Server) rewriteFinished(job *bgJob, r bgResult) {
 		// The manifest still lists the old base and every incr file: the
 		// AOF stays complete; only the new base is dropped.
 		os.Remove(job.tmp)
-		s.aofRewriteOK = false
+		s.aofRewriteFailed = true
 		s.log.Error("background AOF rewrite failed", "err", err)
 		return
 	}
-	s.aofRewriteOK = true
+	s.aofRewriteFailed = false
 	s.log.Info("background AOF rewrite finished", "base_bytes", r.size,
 		"ms", time.Since(job.start).Milliseconds())
 }

@@ -20,6 +20,12 @@ import (
 
 // Config holds the server settings.
 type Config struct {
+	// ConfigFile is the redis.conf the configuration was read from, if any.
+	ConfigFile string
+	// LogLevel is the log level name (loglevel); cmd/redis-server builds
+	// the logger from it.
+	LogLevel string
+
 	Bind string
 	Port int
 	// MaxBatch caps the pipelined commands one event may carry.
@@ -35,9 +41,15 @@ type Config struct {
 	// Hz is how many times per second the cron runs (active expiration ...).
 	Hz int
 	// RequirePass is the password of the "default" user (requirepass);
-	// empty: none. For now only HELLO AUTH checks it: the AUTH command and
-	// refusing commands with NOAUTH come in phase 5.
+	// empty: none. CONFIG SET may change it: connections already
+	// authenticated stay so.
 	RequirePass string
+	// MaxClients is how many clients may be connected at once
+	// (maxclients); more are refused with an error.
+	MaxClients int
+	// Timeout closes the clients idle for that many seconds (timeout);
+	// 0: never.
+	Timeout int
 
 	// Persistence.
 
@@ -67,6 +79,29 @@ type Config struct {
 	// below this size in bytes.
 	AutoAOFRewritePercentage int
 	AutoAOFRewriteMinSize    int64
+
+	// SlowlogLogSlowerThan is the execution time in microseconds from
+	// which a command enters the slowlog (negative: none, 0: all);
+	// SlowlogMaxLen is how many entries it keeps.
+	SlowlogLogSlowerThan int64
+	SlowlogMaxLen        int
+
+	// Memory.
+
+	// MaxMemory is the limit of the dataset's estimated size in bytes
+	// (maxmemory); 0: no limit. Over it, keys are evicted by the policy.
+	MaxMemory int64
+	// MaxMemorySamples is how many keys eviction samples per database to
+	// pick one (maxmemory-samples): more is closer to true LRU, and slower.
+	MaxMemorySamples int
+	// MaxMemoryPolicy picks the keys to evict over maxmemory; with an LFU
+	// policy, accesses update a frequency counter instead of the last
+	// access time (OBJECT FREQ instead of OBJECT IDLETIME).
+	MaxMemoryPolicy db.Policy
+	// LFULogFactor and LFUDecayTime tune the LFU counter: how fast it
+	// saturates, and how many minutes without access cost it one.
+	LFULogFactor int
+	LFUDecayTime int
 }
 
 // DefaultConfig: port 6380 so a real Redis can keep 6379; bound to loopback
@@ -74,6 +109,7 @@ type Config struct {
 // (cmd/redis-server) turns on Redis' defaults.
 func DefaultConfig() Config {
 	return Config{
+		LogLevel: "notice",
 		Bind:     "127.0.0.1",
 		Port:     6380,
 		MaxBatch: 1024,
@@ -84,6 +120,7 @@ func DefaultConfig() Config {
 		OutputLimitPubSub: network.OutputLimit{Class: "pubsub", Hard: 32 << 20, Soft: 8 << 20, SoftFor: 60 * time.Second},
 		Databases:         16,
 		Hz:                10,
+		MaxClients:        10000,
 		Dir:               ".",
 		AppendFilename:    "appendonly.aof",
 		AppendDirname:     "appendonlydir",
@@ -94,6 +131,14 @@ func DefaultConfig() Config {
 		StopWritesOnBgsaveError:  true,
 		AutoAOFRewritePercentage: 100,
 		AutoAOFRewriteMinSize:    64 << 20,
+
+		SlowlogLogSlowerThan: 10000,
+		SlowlogMaxLen:        128,
+
+		MaxMemorySamples: 5,
+		MaxMemoryPolicy:  db.NoEviction,
+		LFULogFactor:     db.DefaultLFULogFactor,
+		LFUDecayTime:     db.DefaultLFUDecayTime,
 	}
 }
 
@@ -140,9 +185,12 @@ type Server struct {
 	bgDone           chan bgResult
 	ps               persistState
 	rewriteScheduled bool
-	aofRewriteOK     bool
+	aofRewriteFailed bool // the last AOF rewrite failed (INFO)
 	// testBGJob, if set, runs at the start of a background job's goroutine.
 	testBGJob func()
+
+	stats   serverStats
+	slowlog slowlog
 
 	shutdownReq chan shutdownRequest
 	// tasks runs functions on the executor for other goroutines (tests).
@@ -182,6 +230,7 @@ func New(cfg Config, log *slog.Logger) *Server {
 		blocking:    newBlockingState(),
 		loadClient:  command.NewClient(0),
 		bgDone:      make(chan bgResult, 1),
+		stats:       newServerStats(),
 		shutdownReq: make(chan shutdownRequest),
 		tasks:       make(chan func()),
 		ps:          persistState{lastSave: time.Now().Unix(), lastBgsaveOK: true},
@@ -190,8 +239,10 @@ func New(cfg Config, log *slog.Logger) *Server {
 		serveDone:   make(chan struct{}),
 		done:        make(chan struct{}),
 	}
+	s.applyMemoryConfig()
 	s.keyspace.SetHooks(db.Hooks{
 		Expired:  s.keyExpired,
+		Evicted:  s.keyEvicted,
 		Modified: s.keyModified,
 		Flushing: s.dbFlushing,
 	})
@@ -200,6 +251,10 @@ func New(cfg Config, log *slog.Logger) *Server {
 	s.registerWatchCommands()
 	s.registerPubSubCommands()
 	s.registerConnectionCommands()
+	s.registerConfigCommands()
+	s.registerInfoCommand()
+	s.registerSlowlogCommand()
+	s.registerClientCommand()
 	s.ctx.Authenticate = s.authenticate
 	return s
 }
@@ -377,10 +432,7 @@ func (s *Server) drainEvents() {
 func (s *Server) handle(ev network.Event) {
 	switch ev.Kind {
 	case network.EventOpen:
-		c := command.NewClient(ev.Conn.ID())
-		c.Authenticated = s.cfg.RequirePass == ""
-		s.clients[ev.Conn] = c
-		s.connOf[c] = ev.Conn
+		s.acceptClient(ev.Conn)
 
 	case network.EventClose:
 		c := s.clients[ev.Conn]

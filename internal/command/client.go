@@ -7,6 +7,15 @@ import "github.com/PHANQUOCTHANG/redis-golang/internal/resp"
 type Client struct {
 	ID   uint64
 	Name string
+	// LibName and LibVer name the client library (CLIENT SETINFO).
+	LibName, LibVer string
+	// Addr is the peer address, "ip:port" (SLOWLOG, CLIENT LIST).
+	Addr string
+	// Created and LastActive are unix ms: when the connection was opened
+	// and when it last sent a command. LastCmd is that command's name.
+	Created    int64
+	LastActive int64
+	LastCmd    string
 	// DB is the index of the selected database (SELECT).
 	DB int
 	// Authenticated: the client may run commands. Without requirepass

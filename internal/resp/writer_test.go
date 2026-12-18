@@ -93,3 +93,16 @@ func TestWriterNoAllocs(t *testing.T) {
 		t.Fatalf("allocs = %v, want 0", allocs)
 	}
 }
+
+func TestVerbatim(t *testing.T) {
+	w := Writer{Proto: 2}
+	w.Verbatim("a:1\r\n")
+	if got := string(w.Bytes()); got != "$5\r\na:1\r\n\r\n" {
+		t.Fatalf("RESP2: %q", got)
+	}
+	w = Writer{Proto: 3}
+	w.Verbatim("a:1\r\n")
+	if got := string(w.Bytes()); got != "=9\r\ntxt:a:1\r\n\r\n" {
+		t.Fatalf("RESP3: %q", got)
+	}
+}

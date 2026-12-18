@@ -21,6 +21,8 @@ type Table[V any] interface {
 	Set(key string, v V) bool
 	Delete(key []byte) bool
 	Len() int
+	// Buckets is the number of bucket slots allocated (memory estimates).
+	Buckets() int
 	// Random returns a random entry, ok=false if the table is empty.
 	Random() (key string, v V, ok bool)
 	// Sample appends up to n randomly picked keys to dst. Callers may

@@ -6,13 +6,21 @@ import (
 	"github.com/PHANQUOCTHANG/redis-golang/internal/command"
 )
 
-const errLoading = "LOADING Redis is loading the dataset in memory"
+const (
+	errLoading = "LOADING Redis is loading the dataset in memory"
+	errNoAuth  = "NOAUTH Authentication required."
+)
 
 // call runs one command for client c, in the order Redis' processCommand
-// checks things: lookup and arity, persistence errors, the Pub/Sub
-// context, loading, then MULTI queuing. AUTH, OOM and replica checks are added by later phases.
+// checks things: lookup and arity, authentication, maxmemory, persistence
+// errors, the Pub/Sub context, loading, then MULTI queuing. Replica checks
+// come with replication.
 func (s *Server) call(c *command.Client, args [][]byte) {
 	cmd, errMsg := s.registry.Resolve(args)
+	c.LastActive = time.Now().UnixMilli()
+	if cmd != nil {
+		c.LastCmd = cmd.FullName()
+	}
 	if cmd == nil {
 		if c.Tx.Active && equalFold(args[0], "exec") {
 			s.abortExec(c, errMsg) // EXEC with arguments
@@ -21,10 +29,28 @@ func (s *Server) call(c *command.Client, args [][]byte) {
 		s.reject(c, errMsg)
 		return
 	}
+	if !c.Authenticated && cmd.Flags&command.FlagNoAuth == 0 {
+		// Nothing runs before AUTH: no data, no CONFIG, no INFO. Redis
+		// answers EXEC with EXECABORT here even outside MULTI.
+		if cmd == s.execCmd {
+			s.abortExec(c, errNoAuth)
+			return
+		}
+		s.reject(c, errNoAuth)
+		return
+	}
 	flags := cmd.Flags
 	if cmd == s.execCmd && c.Tx.Active {
 		// EXEC is a write when the transaction holds one.
 		flags |= c.Tx.Flags
+	}
+	if s.cfg.MaxMemory > 0 && s.performEvictions() == evictFail && rejectOnOOM(flags) {
+		if cmd == s.execCmd && c.Tx.Active {
+			s.abortExec(c, errOOM)
+			return
+		}
+		s.reject(c, errOOM)
+		return
 	}
 	if msg := s.writeRefused(flags); msg != "" {
 		if cmd == s.execCmd && c.Tx.Active {
@@ -42,13 +68,19 @@ func (s *Server) call(c *command.Client, args [][]byte) {
 		s.reject(c, errLoading)
 		return
 	}
-	switch {
-	case s.queues(c, cmd):
+	if s.queues(c, cmd) {
 		s.queue(c, cmd, args)
-	case cmd == s.execCmd:
+		return
+	}
+	start := time.Now()
+	if cmd == s.execCmd {
 		s.execTransaction(c)
-	default:
+		s.stats.commands++
+	} else {
 		s.exec(c, cmd, args)
+	}
+	s.slowlogPush(c, cmd, args, time.Since(start))
+	if cmd != s.execCmd {
 		s.afterCommand(c, cmd, args)
 	}
 }
@@ -72,5 +104,8 @@ func (s *Server) exec(c *command.Client, cmd *command.Command, args [][]byte) {
 	// check inside it.
 	x.Now = time.Now().UnixMilli()
 	command.Call(x, cmd, args, s.emit)
+	if s.load == nil {
+		s.stats.commands++ // after it ran, as Redis: INFO does not count itself
+	}
 	x.Client = nil
 }

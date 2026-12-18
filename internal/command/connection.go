@@ -15,8 +15,8 @@ const RedisVersion = "7.4.0"
 func registerConnection(r *Registry) {
 	r.Register(&Command{Name: "ping", Arity: -1, Flags: FlagFast, Handler: ping})
 	r.Register(&Command{Name: "echo", Arity: 2, Flags: FlagFast, Handler: echo})
-	r.Register(&Command{Name: "quit", Arity: -1, Flags: FlagNoScript | FlagLoading | FlagStale | FlagFast, Handler: quit})
-	r.Register(&Command{Name: "hello", Arity: -1, Flags: FlagNoScript | FlagLoading | FlagStale | FlagFast, Handler: hello})
+	r.Register(&Command{Name: "quit", Arity: -1, Flags: FlagNoScript | FlagLoading | FlagStale | FlagFast | FlagNoAuth, Handler: quit})
+	r.Register(&Command{Name: "hello", Arity: -1, Flags: FlagNoScript | FlagLoading | FlagStale | FlagFast | FlagNoAuth, Handler: hello})
 	r.Register(&Command{Name: "select", Arity: 2, Flags: FlagLoading | FlagStale | FlagFast, Handler: selectDB})
 }
 
@@ -127,7 +127,7 @@ func hello(c *Ctx, args [][]byte) {
 		return
 	}
 	if setName {
-		if !validClientName(name) {
+		if !ValidClientName(name) {
 			c.Reply.Error("ERR Client names cannot contain spaces, newlines or special characters.")
 			return
 		}
@@ -168,8 +168,9 @@ func (c *Ctx) authenticate(user, pass []byte) bool {
 	return string(user) == "default"
 }
 
-// validClientName: printable ASCII without spaces, as Redis requires.
-func validClientName(name []byte) bool {
+// ValidClientName: printable ASCII without spaces, as Redis requires of
+// client names (HELLO SETNAME, CLIENT SETNAME) and library names.
+func ValidClientName(name []byte) bool {
 	for _, ch := range name {
 		if ch < '!' || ch > '~' {
 			return false

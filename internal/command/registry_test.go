@@ -126,7 +126,7 @@ func TestBuiltinTableIsCoherent(t *testing.T) {
 		if cmd.Arity == 0 {
 			t.Errorf("%s: arity 0", cmd.FullName())
 		}
-		if cmd.Handler == nil {
+		if cmd.Handler == nil && cmd.Subcommands == nil { // a container only dispatches
 			t.Errorf("%s: no handler", cmd.FullName())
 		}
 		if cmd.Flags&FlagWrite != 0 && cmd.Flags&FlagReadOnly != 0 {

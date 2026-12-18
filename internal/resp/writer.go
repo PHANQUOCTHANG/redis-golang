@@ -65,6 +65,19 @@ func (w *Writer) BulkString(s string) {
 	w.buf = append(w.buf, '\r', '\n')
 }
 
+// Verbatim writes text meant to be shown as is (INFO, CLIENT LIST): a
+// verbatim string of format "txt" in RESP3, a bulk string in RESP2.
+func (w *Writer) Verbatim(s string) {
+	if !w.RESP3() {
+		w.BulkString(s)
+		return
+	}
+	w.header('=', len(s)+4)
+	w.buf = append(w.buf, "txt:"...)
+	w.buf = append(w.buf, s...)
+	w.buf = append(w.buf, '\r', '\n')
+}
+
 // NullBulk writes the null bulk string "$-1\r\n" (RESP3: the null "_").
 func (w *Writer) NullBulk() {
 	if w.RESP3() {
