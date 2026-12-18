@@ -35,9 +35,16 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-func startServer() (*core.Server, error) {
+func startServer() (*core.Server, error) { return startServerWith(nil) }
+
+// startServerWith starts a server whose configuration is changed by
+// configure first (nil: the defaults).
+func startServerWith(configure func(*core.Config)) (*core.Server, error) {
 	cfg := core.DefaultConfig()
 	cfg.Port = 0
+	if configure != nil {
+		configure(&cfg)
+	}
 	srv := core.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err := srv.Start(); err != nil {
 		return nil, err
@@ -64,9 +71,12 @@ func client(t testing.TB) *redis.Client {
 
 // isolatedClient starts a private server for a test that needs a whole
 // database to itself.
-func isolatedClient(t testing.TB) *redis.Client {
+func isolatedClient(t testing.TB) *redis.Client { return configuredClient(t, nil) }
+
+// configuredClient starts a private server with its own configuration.
+func configuredClient(t testing.TB, configure func(*core.Config)) *redis.Client {
 	t.Helper()
-	srv, err := startServer()
+	srv, err := startServerWith(configure)
 	if err != nil {
 		t.Fatal(err)
 	}
