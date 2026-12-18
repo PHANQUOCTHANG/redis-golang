@@ -21,6 +21,40 @@ type Client struct {
 	// ReplyPending is set by the executor while the client waits in its
 	// list of replies to hand out at the end of the loop iteration.
 	ReplyPending bool
+
+	// Tx is the transaction state (MULTI ... EXEC).
+	Tx Transaction
+
+	// DenyBlocking is set while a command must not block the client:
+	// inside EXEC, while the AOF is replayed. A blocking command then
+	// behaves as if its timeout expired at once.
+	DenyBlocking bool
+}
+
+// Transaction is a client's MULTI state: the commands queued until EXEC.
+type Transaction struct {
+	// Active: MULTI was called and neither EXEC nor DISCARD yet.
+	Active bool
+	// Queue holds the commands to run at EXEC, in order.
+	Queue []Queued
+	// Aborted: a command was rejected while queuing (unknown command,
+	// wrong arity ...), so EXEC fails with EXECABORT.
+	Aborted bool
+	// Flags is the union of the queued commands' flags: EXEC of a
+	// transaction holding a write is refused like a write.
+	Flags Flags
+}
+
+// Queued is a command waiting in a transaction.
+type Queued struct {
+	Cmd  *Command
+	Args [][]byte
+}
+
+// Reset leaves the transaction: back to normal mode, queue dropped.
+func (t *Transaction) Reset() {
+	clear(t.Queue) // do not keep the arguments alive
+	*t = Transaction{Queue: t.Queue[:0]}
 }
 
 // NewClient returns the state for a freshly accepted connection.

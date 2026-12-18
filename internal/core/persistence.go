@@ -160,6 +160,9 @@ type aofSource struct {
 	path string
 	last bool // the last incr file: the only one that may be truncated
 	rd   *aof.Reader
+	// beforeMulti is the offset of the last MULTI read: an unfinished
+	// transaction at the end of the file is cut from there.
+	beforeMulti int64
 }
 
 func (a *aofSource) step(s *Server, deadline time.Time) (bool, error) {
@@ -174,32 +177,50 @@ func (a *aofSource) step(s *Server, deadline time.Time) (bool, error) {
 		if i%64 == 63 && time.Now().After(deadline) {
 			return false, nil
 		}
+		before := a.rd.ValidSize()
 		args, err := a.rd.Next()
 		switch {
 		case err == nil:
-		case errors.Is(err, io.EOF):
+		case errors.Is(err, io.EOF) && !s.loadClient.Tx.Active:
 			return true, nil
-		case errors.Is(err, aof.ErrTruncated) && a.last && s.cfg.AOFLoadTruncated:
-			// The server died while writing the last command: drop it, as
-			// Redis does with aof-load-truncated yes. That command was
-			// never acknowledged (replies wait for the write).
-			size := a.rd.ValidSize()
-			a.close()
-			if err := aof.Truncate(a.path, size); err != nil {
-				return false, fmt.Errorf("truncate %s: %w", a.path, err)
-			}
-			s.log.Warn("AOF ends with an incomplete command: truncated, loading continues",
-				"file", filepath.Base(a.path), "size", size)
-			return true, nil
-		case errors.Is(err, aof.ErrTruncated):
-			return false, fmt.Errorf("%s: %w (aof-load-truncated is no, or it is not the last file)", a.path, err)
+		case errors.Is(err, io.EOF) || errors.Is(err, aof.ErrTruncated):
+			return a.truncated(s)
 		default:
 			return false, err
+		}
+		if equalFold(args[0], "multi") {
+			a.beforeMulti = before
 		}
 		if err := s.replay(args); err != nil {
 			return false, fmt.Errorf("%s at offset %d: %w", filepath.Base(a.path), a.rd.ValidSize(), err)
 		}
 	}
+}
+
+// truncated handles a file that ends in the middle of a command, or in the
+// middle of a transaction (MULTI without its EXEC). The server died while
+// writing: what follows the last complete command, or the whole unfinished
+// transaction, was never acknowledged (replies wait for the write). With
+// aof-load-truncated yes, as in Redis, that tail is cut off and loading
+// goes on; only the last file may end this way.
+func (a *aofSource) truncated(s *Server) (bool, error) {
+	what := "an incomplete command"
+	size := a.rd.ValidSize()
+	if s.loadClient.Tx.Active {
+		what = "an incomplete MULTI/EXEC transaction"
+		size = a.beforeMulti
+		s.loadClient.Tx.Reset()
+	}
+	if !a.last || !s.cfg.AOFLoadTruncated {
+		return false, fmt.Errorf("%s ends with %s (aof-load-truncated is no, or it is not the last file)", a.path, what)
+	}
+	a.close()
+	if err := aof.Truncate(a.path, size); err != nil {
+		return false, fmt.Errorf("truncate %s: %w", a.path, err)
+	}
+	s.log.Warn("AOF ends with "+what+": truncated, loading continues",
+		"file", filepath.Base(a.path), "size", size)
+	return true, nil
 }
 
 func (a *aofSource) close() {
@@ -211,13 +232,31 @@ func (a *aofSource) close() {
 
 // replay executes one command read from the AOF through the fake client.
 // Its reply is dropped; nothing is propagated (the keyspace is loading).
+// A transaction (MULTI ... EXEC) is queued and run at EXEC, so an
+// unfinished one at the end of the file changes nothing.
 func (s *Server) replay(args [][]byte) error {
 	cmd, errMsg := s.registry.Resolve(args)
 	if cmd == nil {
 		return errors.New(errMsg)
 	}
-	s.exec(s.loadClient, cmd, args)
-	s.loadClient.Reply.Reset(replyBufKeep)
+	c := s.loadClient
+	switch {
+	case cmd == s.multiCmd:
+		if c.Tx.Active {
+			return errors.New("nested MULTI")
+		}
+		c.Tx.Active = true
+	case cmd == s.execCmd:
+		if !c.Tx.Active {
+			return errors.New("EXEC without MULTI")
+		}
+		s.runQueued(c)
+	case c.Tx.Active:
+		c.Tx.Queue = append(c.Tx.Queue, command.Queued{Cmd: cmd, Args: args})
+	default:
+		s.exec(c, cmd, args)
+	}
+	c.Reply.Reset(replyBufKeep)
 	s.load.commands++
 	return nil
 }
@@ -267,10 +306,10 @@ func (s *Server) closePersistence() error {
 	return err
 }
 
-// writeRefused returns the error a write command gets while the server
-// cannot persist it, "" otherwise.
-func (s *Server) writeRefused(cmd *command.Command) string {
-	if cmd.Flags&command.FlagWrite == 0 {
+// writeRefused returns the error a command with these flags gets while
+// the server cannot persist writes, "" otherwise.
+func (s *Server) writeRefused(flags command.Flags) string {
+	if flags&command.FlagWrite == 0 {
 		return ""
 	}
 	if s.cfg.StopWritesOnBgsaveError && len(s.cfg.Save) > 0 && !s.ps.lastBgsaveOK {

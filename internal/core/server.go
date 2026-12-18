@@ -95,6 +95,13 @@ type Server struct {
 	ctx      command.Ctx // reused for every command: executor only
 	feeds    []feeder    // destinations of propagated commands
 
+	// Commands the dispatcher recognizes (transactions).
+	multiCmd, execCmd, discardCmd *command.Command
+	// propBatch collects the propagated commands of a transaction while
+	// propBatching is set (see beginPropagationBatch).
+	propBatch    []propOp
+	propBatching bool
+
 	ln      *network.Listener
 	events  chan network.Event
 	clients map[*network.Conn]*command.Client // executor only
@@ -158,6 +165,7 @@ func New(cfg Config, log *slog.Logger) *Server {
 	}
 	s.keyspace.OnExpire(s.propagateExpired)
 	s.registerCommands()
+	s.registerTransactionCommands()
 	return s
 }
 

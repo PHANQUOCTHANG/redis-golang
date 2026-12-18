@@ -20,9 +20,71 @@ func (s *Server) emit(db int, argv [][]byte) {
 	if s.keyspace.Loading {
 		return
 	}
+	if s.propBatching {
+		s.propBatch = append(s.propBatch, propOp{db: db, argv: cloneArgv(argv)})
+		return
+	}
+	s.feed(db, argv)
+}
+
+func (s *Server) feed(db int, argv [][]byte) {
 	for _, f := range s.feeds {
 		f.Feed(db, argv)
 	}
+}
+
+// propOp is a propagated command held back by a batch.
+type propOp struct {
+	db   int
+	argv [][]byte
+}
+
+// beginPropagationBatch holds back what is propagated until
+// endPropagationBatch, which wraps it in MULTI ... EXEC when there is more
+// than one command, as Redis 7 does: the AOF and the replicas then apply
+// a transaction entirely or not at all. A single command needs no wrapper.
+func (s *Server) beginPropagationBatch() {
+	s.propBatching = true
+}
+
+var (
+	multiArgv = [][]byte{[]byte("MULTI")}
+	execArgv  = [][]byte{[]byte("EXEC")}
+)
+
+func (s *Server) endPropagationBatch() {
+	s.propBatching = false
+	ops := s.propBatch
+	if len(ops) > 1 {
+		// MULTI in the database of the first command, so its SELECT comes
+		// before MULTI; EXEC in the database of the last one, so it needs
+		// no SELECT of its own.
+		s.feed(ops[0].db, multiArgv)
+	}
+	for _, op := range ops {
+		s.feed(op.db, op.argv)
+	}
+	if len(ops) > 1 {
+		s.feed(ops[len(ops)-1].db, execArgv)
+	}
+	clear(ops)
+	s.propBatch = ops[:0]
+}
+
+// cloneArgv copies argv: a batch outlives the command that propagated it,
+// and emitters must not keep what they are given.
+func cloneArgv(argv [][]byte) [][]byte {
+	n := 0
+	for _, a := range argv {
+		n += len(a)
+	}
+	buf := make([]byte, 0, n)
+	out := make([][]byte, len(argv))
+	for i, a := range argv {
+		buf = append(buf, a...)
+		out[i] = buf[len(buf)-len(a) : len(buf) : len(buf)]
+	}
+	return out
 }
 
 var delCmd = []byte("DEL")
