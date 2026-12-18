@@ -110,13 +110,13 @@ Cột **Bài toán khó** là thứ cần hiểu sâu và là chất liệu đ�
 
 | ID | Feature | Nghiệp vụ chính | Bài toán khó | Kiểm chứng (DoD) | Giờ | Tuần | TT | Tham chiếu |
 |---|---|---|---|---|---|---|---|---|
-| F4.1 | MULTI / EXEC / DISCARD | Xếp hàng lệnh, trả `+QUEUED` | Lỗi lúc xếp hàng → `EXECABORT`; lỗi lúc chạy **không rollback**; propagate cả khối trong `MULTI…EXEC` | Integration test | 4 | W10 | ☐ | §4.7 |
-| F4.2 | WATCH / UNWATCH | Khoá lạc quan (optimistic locking) | Mọi thao tác ghi chạm key (kể cả hết hạn, `FLUSHDB`) đánh dấu client dirty → `EXEC` trả null | Test nhiều client đồng thời với `-race` | 4 | W10 | ☐ | §4.7 |
-| F4.3 | Pub/Sub | `SUBSCRIBE`, `PSUBSCRIBE`, `UNSUBSCRIBE`, `PUNSUBSCRIBE`, `PUBLISH`, `PUBSUB CHANNELS/NUMSUB/NUMPAT` | Chế độ subscribe ở RESP2 chỉ cho phép một số lệnh; pattern dùng glob | Integration test | 6 | W10 | ☐ | §4.8 |
-| F4.4 | Giới hạn output buffer | Giới hạn cứng / giới hạn mềm theo thời gian | **Backpressure**: subscriber chậm bị ngắt, không kéo cả server chậm theo | Test client không đọc | 3 | W10 | ☐ | §4.8 |
-| F4.5 | Blocking | `BLPOP`, `BRPOP`, `BLMOVE` | Hàng đợi FIFO theo key, danh sách "ready keys" xử lý **sau** lệnh hiện tại; timeout bằng min-heap; propagate `LPOP` chứ không propagate `BLPOP`; dọn khi client ngắt; trong `MULTI` thì không chặn | Test FIFO + timeout + ngắt kết nối | 8 | W11 | ☐ | §4.9 |
-| F4.6 | RESP3 + HELLO + RESET | `HELLO [protover] [AUTH user pass] [SETNAME name]`: map, set, double, null, boolean, push; `RESET` đưa client về trạng thái ban đầu | Encode **theo phiên bản của từng client** (`HGETALL` là map ở RESP3); `HELLO` có `AUTH` để `go-redis` dùng được khi có mật khẩu; lỗi `NOPROTO`, `WRONGPASS` | Test `go-redis` dùng RESP3, có và không có mật khẩu | 8 | W11 | ☐ | §4.1, §4.2 |
-| F4.7 | Test đồng thời | Nhiều goroutine `go-redis` chạy cùng lúc | — | Toàn bộ pass với `-race` | 3 | W11 | ☐ | §6 |
+| F4.1 | MULTI / EXEC / DISCARD | Xếp hàng lệnh, trả `+QUEUED` | Lỗi lúc xếp hàng → `EXECABORT`; lỗi lúc chạy **không rollback**; propagate cả khối trong `MULTI…EXEC` | Integration test | 4 | W10 | ☑ | §4.7 |
+| F4.2 | WATCH / UNWATCH | Khoá lạc quan (optimistic locking) | Mọi thao tác ghi chạm key (kể cả hết hạn, `FLUSHDB`) đánh dấu client dirty → `EXEC` trả null | Test nhiều client đồng thời với `-race` | 4 | W10 | ☑ | §4.7 |
+| F4.3 | Pub/Sub | `SUBSCRIBE`, `PSUBSCRIBE`, `UNSUBSCRIBE`, `PUNSUBSCRIBE`, `PUBLISH`, `PUBSUB CHANNELS/NUMSUB/NUMPAT` | Chế độ subscribe ở RESP2 chỉ cho phép một số lệnh; pattern dùng glob | Integration test | 6 | W10 | ☑ | §4.8 |
+| F4.4 | Giới hạn output buffer | Giới hạn cứng / giới hạn mềm theo thời gian | **Backpressure**: subscriber chậm bị ngắt, không kéo cả server chậm theo | Test client không đọc | 3 | W10 | ☑ | §4.8 |
+| F4.5 | Blocking | `BLPOP`, `BRPOP`, `BLMOVE` | Hàng đợi FIFO theo key, danh sách "ready keys" xử lý **sau** lệnh hiện tại; timeout bằng min-heap; propagate `LPOP` chứ không propagate `BLPOP`; dọn khi client ngắt; trong `MULTI` thì không chặn | Test FIFO + timeout + ngắt kết nối | 8 | W11 | ☑ | §4.9 |
+| F4.6 | RESP3 + HELLO + RESET | `HELLO [protover] [AUTH user pass] [SETNAME name]`: map, set, double, null, boolean, push; `RESET` đưa client về trạng thái ban đầu | Encode **theo phiên bản của từng client** (`HGETALL` là map ở RESP3); `HELLO` có `AUTH` để `go-redis` dùng được khi có mật khẩu; lỗi `NOPROTO`, `WRONGPASS` | Test `go-redis` dùng RESP3, có và không có mật khẩu | 8 | W11 | ☑ | §4.1, §4.2 |
+| F4.7 | Test đồng thời | Nhiều goroutine `go-redis` chạy cùng lúc | — | Toàn bộ pass với `-race` | 3 | W11 | ☑ | §6 |
 
 ### Giai đoạn 5: Bộ nhớ + Vận hành (W12–W13 · 01/03 – 14/03) · ~36h
 
@@ -128,7 +128,7 @@ Cột **Bài toán khó** là thứ cần hiểu sâu và là chất liệu đ�
 | F5.4 | Config | Đọc file kiểu `redis.conf`, flag ghi đè; `CONFIG GET pattern` / `CONFIG SET` | Tham số nào đổi được lúc đang chạy | Integration test | 4 | W13 | ☐ | §4.14 |
 | F5.5 | INFO + SLOWLOG | Các section `server, clients, memory, persistence, stats, replication, keyspace`; `SLOWLOG GET/LEN/RESET` | Đúng định dạng `key:value\r\n` để công cụ giám sát đọc được | Test parse INFO | 4 | W13 | ☐ | §4.14 |
 | F5.6 | Quản lý client | `CLIENT LIST/ID/SETNAME/GETNAME/KILL`, `maxclients`, `timeout` client idle | Đóng kết nối an toàn từ executor | Integration test | 4 | W13 | ☐ | §4.14 |
-| F5.7 | Bảo mật | `requirepass`, `AUTH`, mặc định bind `127.0.0.1` | `NOAUTH` chặn mọi lệnh **trừ** `AUTH/HELLO/QUIT/RESET` | Integration test | 3 | W13 | ☐ | §4.2, §4.14 |
+| F5.7 | Bảo mật | `requirepass`, `AUTH`, mặc định bind `127.0.0.1` (đã có từ F4.6: `requirepass` trong config, `HELLO AUTH` và lệnh `AUTH`; còn lại: chặn `NOAUTH`, cờ dòng lệnh) | `NOAUTH` chặn mọi lệnh **trừ** `AUTH/HELLO/QUIT/RESET` | Integration test | 3 | W13 | ☐ | §4.2, §4.14 |
 | F5.8 | Test eviction | Kịch bản ghi liên tục có giới hạn bộ nhớ | — | Kết quả ghi vào `BENCHMARK.md` | 2 | W13 | ☐ | §7 |
 
 **M3 (14/03/2027): ĐIỂM DỪNG AN TOÀN.** Viết README và cập nhật CV ngay tại đây, dù có làm tiếp P6 hay không.
