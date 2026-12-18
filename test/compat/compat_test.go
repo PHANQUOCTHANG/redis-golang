@@ -33,6 +33,7 @@ import (
 //	~pairs   compare a flat field/value array as a set of pairs (HGETALL)
 //	~any     run, but do not compare (RANDOMKEY ...)
 //	~near=N  integer replies may differ by N (PTTL)
+//	~replies=N  the command gets N replies (SUBSCRIBE a b c): compare all
 //	~scan    run "SCAN 0 <args>" to the end on both, compare the sorted keys;
 //	         "~scan HSCAN key <args>" (or SSCAN, ZSCAN) walks a container,
 //	         comparing its elements (field=value / member=score pairs)
@@ -77,6 +78,14 @@ func TestCompat(t *testing.T) {
 				mode, args := parseLine(t, line)
 				if mode == "scan" {
 					want, got := scanAll(ref, args), scanAll(ours, args)
+					if want != got {
+						t.Errorf("%s\n  redis: %s\n  ours:  %s", line, want, got)
+					}
+					continue
+				}
+				if n, ok := strings.CutPrefix(mode, "replies="); ok {
+					count, _ := strconv.Atoi(n)
+					want, got := ref.doN(count, args...), ours.doN(count, args...)
 					if want != got {
 						t.Errorf("%s\n  redis: %s\n  ours:  %s", line, want, got)
 					}
@@ -239,3 +248,16 @@ func (c *conn) doValue(args ...string) resp.Value {
 }
 
 func (c *conn) do(args ...string) string { return c.doValue(args...).String() }
+
+// doN sends one command and reads n replies.
+func (c *conn) doN(n int, args ...string) string {
+	out := []string{c.doValue(args...).String()}
+	for range n - 1 {
+		v, err := c.r.ReadValue()
+		if err != nil {
+			c.t.Fatalf("%q: %v", args, err)
+		}
+		out = append(out, v.String())
+	}
+	return strings.Join(out, " ")
+}

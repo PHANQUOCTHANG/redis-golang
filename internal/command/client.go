@@ -26,6 +26,8 @@ type Client struct {
 	Tx Transaction
 	// Watch is the optimistic lock state (WATCH), owned by the executor.
 	Watch WatchState
+	// Sub holds the channels and patterns subscribed to (Pub/Sub).
+	Sub Subscriptions
 
 	// DenyBlocking is set while a command must not block the client:
 	// inside EXEC, while the AOF is replayed. A blocking command then
@@ -46,6 +48,62 @@ type Transaction struct {
 	// transaction holding a write is refused like a write.
 	Flags Flags
 }
+
+// Subscriptions are a client's Pub/Sub channels and patterns, in the order
+// they were subscribed to.
+type Subscriptions struct {
+	Channels OrderedSet
+	Patterns OrderedSet
+}
+
+// Count is the number of subscriptions, as SUBSCRIBE replies report it.
+func (s *Subscriptions) Count() int { return s.Channels.Len() + s.Patterns.Len() }
+
+// OrderedSet is a set of strings that remembers insertion order.
+type OrderedSet struct {
+	index map[string]struct{}
+	order []string
+}
+
+// Add adds v and reports whether it was new.
+func (s *OrderedSet) Add(v string) bool {
+	if _, ok := s.index[v]; ok {
+		return false
+	}
+	if s.index == nil {
+		s.index = make(map[string]struct{})
+	}
+	s.index[v] = struct{}{}
+	s.order = append(s.order, v)
+	return true
+}
+
+// Remove removes v and reports whether it was there.
+func (s *OrderedSet) Remove(v string) bool {
+	if _, ok := s.index[v]; !ok {
+		return false
+	}
+	delete(s.index, v)
+	for i, o := range s.order {
+		if o == v {
+			s.order = append(s.order[:i], s.order[i+1:]...)
+			break
+		}
+	}
+	return true
+}
+
+// Has reports whether v is in the set.
+func (s *OrderedSet) Has(v string) bool {
+	_, ok := s.index[v]
+	return ok
+}
+
+// Len is the number of elements.
+func (s *OrderedSet) Len() int { return len(s.order) }
+
+// Values returns a copy of the elements, oldest first.
+func (s *OrderedSet) Values() []string { return append([]string(nil), s.order...) }
 
 // WatchState lists the keys a client watches. Dirty is set as soon as
 // one of them is modified: the next EXEC then fails.
