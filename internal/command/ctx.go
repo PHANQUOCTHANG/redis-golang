@@ -29,11 +29,19 @@ func (c *Ctx) SelectDB(i int) {
 	c.DB = c.Keyspace.DB(i)
 }
 
-// Changed records n changes made in place to a value (pushing to an
-// existing list, adding fields to an existing hash ...). Key-level changes
-// (SetKey, Delete, SetExpire, Persist) are counted by the keyspace itself.
-// A write command that records no change is not propagated.
-func (c *Ctx) Changed(n int) { c.Keyspace.Dirty += int64(n) }
+// Changed records n changes made in place to the value at key (pushing to
+// an existing list, adding fields to an existing hash ...) and signals the
+// key as modified (WATCH, blocked clients). Key-level changes (SetKey,
+// Delete, SetExpire, Persist) are counted by the keyspace itself. A write
+// command that records no change is not propagated, and n == 0 is no
+// modification (SADD of a member already there).
+func (c *Ctx) Changed(key []byte, n int) {
+	if n == 0 {
+		return
+	}
+	c.Keyspace.Dirty += int64(n)
+	c.DB.Touch(key)
+}
 
 // Propagate replaces the command, in the AOF and on replicas, by argv. It
 // may be called several times to propagate several commands. Handlers use

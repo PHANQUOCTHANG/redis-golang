@@ -101,6 +101,8 @@ type Server struct {
 	// propBatching is set (see beginPropagationBatch).
 	propBatch    []propOp
 	propBatching bool
+	// watched maps each watched key to the clients watching it.
+	watched map[watchKey][]*command.Client
 
 	ln      *network.Listener
 	events  chan network.Event
@@ -125,7 +127,9 @@ type Server struct {
 	// testBGJob, if set, runs at the start of a background job's goroutine.
 	testBGJob func()
 
-	shutdownReq  chan shutdownRequest
+	shutdownReq chan shutdownRequest
+	// tasks runs functions on the executor for other goroutines (tests).
+	tasks        chan func()
 	shuttingDown bool // executor only: no command runs any more
 
 	stop      chan struct{}
@@ -154,18 +158,25 @@ func New(cfg Config, log *slog.Logger) *Server {
 		keyspace:    db.NewKeyspace(cfg.Databases),
 		events:      make(chan network.Event, 1024),
 		clients:     make(map[*network.Conn]*command.Client),
+		watched:     make(map[watchKey][]*command.Client),
 		loadClient:  command.NewClient(0),
 		bgDone:      make(chan bgResult, 1),
 		shutdownReq: make(chan shutdownRequest),
+		tasks:       make(chan func()),
 		ps:          persistState{lastSave: time.Now().Unix(), lastBgsaveOK: true},
 		stop:        make(chan struct{}),
 		execDone:    make(chan struct{}),
 		serveDone:   make(chan struct{}),
 		done:        make(chan struct{}),
 	}
-	s.keyspace.OnExpire(s.propagateExpired)
+	s.keyspace.SetHooks(db.Hooks{
+		Expired:  s.keyExpired,
+		Modified: s.keyModified,
+		Flushing: s.dbFlushing,
+	})
 	s.registerCommands()
 	s.registerTransactionCommands()
+	s.registerWatchCommands()
 	return s
 }
 
@@ -256,6 +267,8 @@ func (s *Server) run() {
 				s.drainEvents()
 			case req := <-s.shutdownReq:
 				req.reply <- s.prepareForShutdown(req.opts)
+			case fn := <-s.tasks:
+				fn()
 			case <-s.stop:
 				return
 			default:
@@ -274,10 +287,25 @@ func (s *Server) run() {
 			s.bgFinished(r)
 		case req := <-s.shutdownReq:
 			req.reply <- s.prepareForShutdown(req.opts)
+		case fn := <-s.tasks:
+			fn()
 		case <-s.stop:
 			return
 		}
 		s.beforeSleep()
+	}
+}
+
+// onExecutor runs fn on the executor and returns its result, so another
+// goroutine can read executor state safely.
+func onExecutor[T any](s *Server, fn func() T) T {
+	done := make(chan T, 1)
+	select {
+	case s.tasks <- func() { done <- fn() }:
+		return <-done
+	case <-s.execDone:
+		var zero T
+		return zero
 	}
 }
 
@@ -306,6 +334,9 @@ func (s *Server) handle(ev network.Event) {
 	case network.EventClose:
 		c := s.clients[ev.Conn]
 		delete(s.clients, ev.Conn)
+		if c != nil {
+			s.freeClient(c)
+		}
 		// The peer stopped sending; still deliver replies already queued
 		// (e.g. "printf 'PING\r\n' | nc" half-closes before reading).
 		if c == nil {

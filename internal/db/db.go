@@ -103,10 +103,17 @@ func (d *DB) expireIfNeeded(key []byte, now int64) bool {
 	d.dict.Delete(key)
 	d.expires.Delete(key)
 	d.stats.ExpiredKeys++
-	if d.ks.onExpire != nil {
-		d.ks.onExpire(d.ID, key)
+	if d.ks.hooks.Expired != nil {
+		d.ks.hooks.Expired(d.ID, key)
 	}
 	return true
+}
+
+// Stored reports whether key is in the table, expired or not. It never
+// deletes anything.
+func (d *DB) Stored(key []byte) bool {
+	_, ok := d.dict.Get(key)
+	return ok
 }
 
 // IsExpired reports whether key has an expire time in the past, without
@@ -130,6 +137,7 @@ func (d *DB) SetKey(key []byte, o *Object, keepTTL bool, now int64) {
 		d.expires.Delete(key)
 	}
 	d.ks.Dirty++
+	d.Touch(key)
 }
 
 // Delete removes key and reports whether a live key was removed. An
@@ -143,6 +151,7 @@ func (d *DB) Delete(key []byte, now int64) bool {
 	}
 	d.expires.Delete(key)
 	d.ks.Dirty++
+	d.Touch(key)
 	return true
 }
 
@@ -150,6 +159,7 @@ func (d *DB) Delete(key []byte, now int64) bool {
 func (d *DB) SetExpire(key []byte, when int64) {
 	d.expires.Set(string(key), when)
 	d.ks.Dirty++
+	d.Touch(key)
 }
 
 // Expire returns the expire time of key, ok=false if it has none.
@@ -163,7 +173,19 @@ func (d *DB) Persist(key []byte) bool {
 		return false
 	}
 	d.ks.Dirty++
+	d.Touch(key)
 	return true
+}
+
+// Touch reports that the value at key changed, like Redis'
+// signalModifiedKey: WATCH and blocked clients are told through the
+// Modified hook. Key-level changes (SetKey, Delete, SetExpire, Persist)
+// call it themselves; commands that change a value in place call it
+// through command.Ctx.Changed.
+func (d *DB) Touch(key []byte) {
+	if d.ks.hooks.Modified != nil {
+		d.ks.hooks.Modified(d.ID, key)
+	}
 }
 
 // Len is the number of keys, including expired ones not yet deleted (as
@@ -175,6 +197,9 @@ func (d *DB) ExpiresLen() int { return d.expires.Len() }
 
 // Flush removes every key and returns how many there were.
 func (d *DB) Flush() int {
+	if d.ks.hooks.Flushing != nil {
+		d.ks.hooks.Flushing(d)
+	}
 	n := d.dict.Len()
 	d.dict.Clear()
 	d.expires.Clear()
@@ -233,7 +258,7 @@ type Keyspace struct {
 	// that wrote the file decided when keys expired (the DEL is in the file).
 	Loading bool
 
-	onExpire func(db int, key []byte)
+	hooks Hooks
 
 	expireCursor int      // database where the next active expire cycle starts
 	sampleBuf    []string // reused by the active expire cycle
@@ -248,10 +273,22 @@ func NewKeyspace(n int) *Keyspace {
 	return ks
 }
 
-// OnExpire sets the function called for every key deleted because its
-// time passed (lazy or active expiration). The executor propagates it as
-// a DEL in the key's database.
-func (ks *Keyspace) OnExpire(fn func(db int, key []byte)) { ks.onExpire = fn }
+// Hooks tell the executor about changes made inside the keyspace. Each
+// one may be nil.
+type Hooks struct {
+	// Expired is called for every key deleted because its time passed
+	// (lazy or active expiration). The executor propagates it as a DEL in
+	// the key's database.
+	Expired func(db int, key []byte)
+	// Modified is called after a key's value changed (see DB.Touch).
+	Modified func(db int, key []byte)
+	// Flushing is called before every key of d is removed (FLUSHDB,
+	// FLUSHALL), while they can still be looked up.
+	Flushing func(d *DB)
+}
+
+// SetHooks installs the hooks.
+func (ks *Keyspace) SetHooks(h Hooks) { ks.hooks = h }
 
 // DB returns database i; the caller checks the range with Count.
 func (ks *Keyspace) DB(i int) *DB { return ks.dbs[i] }

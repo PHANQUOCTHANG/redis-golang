@@ -21,3 +21,28 @@ func init() {
 		"MULTI a", "MULTI", "EXEC x", "DISCARD x", "EXEC",
 	)
 }
+
+func init() {
+	add("watch",
+		"WATCH", "UNWATCH x",
+		"SET k 1", "WATCH k", "SET k 2", "MULTI", "SET k 3", "EXEC", "GET k",
+		"WATCH k", "MULTI", "SET k 3", "EXEC", "GET k",
+		"WATCH k missing", "DEL missing", "SADD s a", "MULTI", "EXEC",
+		"WATCH k", "UNWATCH", "SET k 4", "MULTI", "EXEC",
+		"WATCH k", "MULTI", "DISCARD", "SET k 5", "MULTI", "EXEC",
+		"MULTI", "WATCH k", "SET k 6", "EXEC", "GET k",
+		"MULTI", "UNWATCH", "EXEC",
+	)
+	add("watch in-place changes",
+		"RPUSH l a", "WATCH l", "RPUSH l b", "MULTI", "EXEC",
+		"HSET h f 1", "WATCH h", "HSET h f 1", "MULTI", "EXEC",
+		"SADD s m", "WATCH s", "SADD s m", "MULTI", "EXEC",
+		"WATCH s", "SREM s nope", "MULTI", "EXEC",
+		"WATCH s", "EXPIRE s 100", "MULTI", "EXEC",
+		"WATCH h", "SELECT 1", "HSET h f 2", "SELECT 0", "MULTI", "EXEC",
+	)
+	add("watch flush",
+		"SET k 1", "WATCH k", "FLUSHDB", "MULTI", "EXEC",
+		"WATCH missing", "FLUSHALL", "MULTI", "EXEC",
+	)
+}

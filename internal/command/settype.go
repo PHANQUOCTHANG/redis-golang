@@ -85,7 +85,7 @@ func sadd(c *Ctx, args [][]byte) {
 			added++
 		}
 	}
-	c.Changed(added)
+	c.Changed(args[1], added)
 	c.Reply.Integer(int64(added))
 }
 
@@ -105,7 +105,7 @@ func srem(c *Ctx, args [][]byte) {
 			removed++
 		}
 	}
-	c.Changed(removed)
+	c.Changed(args[1], removed)
 	deleteIfEmptySet(c, args[1], s)
 	c.Reply.Integer(int64(removed))
 }
@@ -181,7 +181,7 @@ func spop(c *Ctx, args [][]byte) {
 		}
 		m := s.PopRandom()
 		c.Reply.BulkString(m)
-		c.Changed(1)
+		c.Changed(args[1], 1)
 		// The member was picked at random: propagate which one.
 		c.Propagate(bulk("SREM"), args[1], []byte(m))
 		deleteIfEmptySet(c, args[1], s)
@@ -214,7 +214,7 @@ func spop(c *Ctx, args [][]byte) {
 		c.Reply.BulkString(m)
 		srem = append(srem, []byte(m))
 	}
-	c.Changed(int(count))
+	c.Changed(args[1], int(count))
 	c.Propagate(srem...)
 }
 
@@ -294,7 +294,8 @@ func smove(c *Ctx, args [][]byte) {
 		c.DB.SetKey(args[2], dstObj, false, c.Now)
 	}
 	dstObj.Set().Add(string(args[3]))
-	c.Changed(1)
+	c.Changed(args[2], 1)
+	c.DB.Touch(args[1])
 	c.Reply.Integer(1)
 }
 

@@ -89,11 +89,13 @@ func cloneArgv(argv [][]byte) [][]byte {
 
 var delCmd = []byte("DEL")
 
-// propagateExpired is the keyspace's expire hook: a key deleted because its
+// keyExpired is the keyspace's expire hook: a key deleted because its
 // time passed (lazily or by the active cycle) is propagated as DEL, so the
-// AOF and replicas never decide expiration with their own clock.
-func (s *Server) propagateExpired(db int, key []byte) {
+// AOF and replicas never decide expiration with their own clock. The
+// deletion is a modification too (WATCH).
+func (s *Server) keyExpired(db int, key []byte) {
 	s.emit(db, [][]byte{delCmd, key})
+	s.keyModified(db, key)
 }
 
 var _ feeder = (*propagate.Stream)(nil)

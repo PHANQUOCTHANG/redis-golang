@@ -424,7 +424,7 @@ func appendCmd(c *Ctx, args [][]byte) {
 		return
 	}
 	o.Value = append(cur, args[2]...) // writes past len(cur) only: a snapshot holding cur still sees it whole
-	c.Changed(1)
+	c.Changed(args[1], 1)
 	c.Reply.Integer(int64(len(cur) + len(args[2])))
 }
 
@@ -521,7 +521,7 @@ func setrange(c *Ctx, args [][]byte) {
 		c.DB.SetKey(args[1], db.NewString(out), false, c.Now)
 	} else {
 		o.Value = out
-		c.Changed(1)
+		c.Changed(args[1], 1)
 	}
 	c.Reply.Integer(int64(len(out)))
 }
