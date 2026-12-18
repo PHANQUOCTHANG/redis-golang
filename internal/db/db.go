@@ -15,6 +15,7 @@ type Stats struct {
 	KeyspaceHits   int64
 	KeyspaceMisses int64
 	ExpiredKeys    int64
+	EvictedKeys    int64
 }
 
 // DB is one numbered database.
@@ -321,7 +322,9 @@ type Keyspace struct {
 	hooks Hooks
 
 	expireCursor int      // database where the next active expire cycle starts
-	sampleBuf    []string // reused by the active expire cycle
+	sampleBuf    []string // reused by the active expire cycle and eviction
+	pool         evictionPool
+	randomCursor int // database where random eviction looks first
 }
 
 // NewKeyspace returns n empty databases (Redis' default is 16).
@@ -340,6 +343,9 @@ type Hooks struct {
 	// (lazy or active expiration). The executor propagates it as a DEL in
 	// the key's database.
 	Expired func(db int, key []byte)
+	// Evicted is called for every key deleted to free memory (maxmemory).
+	// The executor propagates it as a DEL, like an expired key.
+	Evicted func(db int, key []byte)
 	// Modified is called after a key's value changed (see DB.Touch).
 	Modified func(db int, key []byte)
 	// Flushing is called before every key of d is removed (FLUSHDB,
