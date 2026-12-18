@@ -164,6 +164,7 @@ func zaddHandler(incrCmd bool) Handler {
 				}
 			}
 		}
+		c.Changed(args[1], added+updated)
 
 		switch {
 		case !incr:
@@ -196,6 +197,7 @@ func zrem(c *Ctx, args [][]byte) {
 			removed++
 		}
 	}
+	c.Changed(args[1], removed)
 	deleteIfEmptyZSet(c, args[1], z)
 	c.Reply.Integer(int64(removed))
 }
@@ -667,6 +669,7 @@ func zremrangeHandler(typ rangeType) Handler {
 		case rangeLex:
 			removed = z.DeleteRangeByLex(lr)
 		}
+		c.Changed(args[1], int(removed))
 		deleteIfEmptyZSet(c, args[1], z)
 		c.Reply.Integer(int64(removed))
 	}
@@ -709,6 +712,7 @@ func zpopHandler(fromMax bool) Handler {
 			replyDouble(c, score)
 			z.Remove([]byte(member))
 		}
+		c.Changed(args[1], int(n))
 		deleteIfEmptyZSet(c, args[1], z)
 	}
 }

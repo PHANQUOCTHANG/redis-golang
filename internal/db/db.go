@@ -8,6 +8,8 @@
 // command, and tests can use a fake clock.
 package db
 
+import "time"
+
 // Stats are keyspace counters reported by INFO.
 type Stats struct {
 	KeyspaceHits   int64
@@ -20,15 +22,17 @@ type DB struct {
 	ID      int
 	dict    Table[*Object]
 	expires Table[int64] // key → absolute expire time, unix ms
+	ks      *Keyspace
 	stats   *Stats
 }
 
-func newDB(id int, stats *Stats) *DB {
+func newDB(id int, ks *Keyspace) *DB {
 	return &DB{
 		ID:      id,
-		dict:    newDenseTable[*Object](),
-		expires: newDenseTable[int64](),
-		stats:   stats,
+		dict:    newTable[*Object](),
+		expires: newTable[int64](),
+		ks:      ks,
+		stats:   &ks.Stats,
 	}
 }
 
@@ -84,7 +88,14 @@ func (d *DB) lookup(key []byte, now int64) *Object {
 
 // expireIfNeeded deletes key if its time has passed (lazy expiration) and
 // reports whether it did. A key expires once now is past its expire time.
+//
+// The deletion is reported to the expire hook, which propagates it as a
+// DEL: a replayed AOF or a replica must not depend on its own clock.
+// While the dataset is loading nothing expires (see Keyspace.Loading).
 func (d *DB) expireIfNeeded(key []byte, now int64) bool {
+	if d.ks.Loading {
+		return false
+	}
 	when, ok := d.expires.Get(key)
 	if !ok || now <= when {
 		return false
@@ -92,12 +103,25 @@ func (d *DB) expireIfNeeded(key []byte, now int64) bool {
 	d.dict.Delete(key)
 	d.expires.Delete(key)
 	d.stats.ExpiredKeys++
+	if d.ks.hooks.Expired != nil {
+		d.ks.hooks.Expired(d.ID, key)
+	}
 	return true
+}
+
+// Stored reports whether key is in the table, expired or not. It never
+// deletes anything.
+func (d *DB) Stored(key []byte) bool {
+	_, ok := d.dict.Get(key)
+	return ok
 }
 
 // IsExpired reports whether key has an expire time in the past, without
 // deleting it.
 func (d *DB) IsExpired(key []byte, now int64) bool {
+	if d.ks.Loading {
+		return false
+	}
 	when, ok := d.expires.Get(key)
 	return ok && now > when
 }
@@ -112,6 +136,8 @@ func (d *DB) SetKey(key []byte, o *Object, keepTTL bool, now int64) {
 	if !keepTTL {
 		d.expires.Delete(key)
 	}
+	d.ks.Dirty++
+	d.Touch(key)
 }
 
 // Delete removes key and reports whether a live key was removed. An
@@ -124,12 +150,16 @@ func (d *DB) Delete(key []byte, now int64) bool {
 		return false
 	}
 	d.expires.Delete(key)
+	d.ks.Dirty++
+	d.Touch(key)
 	return true
 }
 
 // SetExpire sets the absolute expire time (unix ms) of an existing key.
 func (d *DB) SetExpire(key []byte, when int64) {
 	d.expires.Set(string(key), when)
+	d.ks.Dirty++
+	d.Touch(key)
 }
 
 // Expire returns the expire time of key, ok=false if it has none.
@@ -139,7 +169,23 @@ func (d *DB) Expire(key []byte) (int64, bool) {
 
 // Persist removes the TTL of key and reports whether it had one.
 func (d *DB) Persist(key []byte) bool {
-	return d.expires.Delete(key)
+	if !d.expires.Delete(key) {
+		return false
+	}
+	d.ks.Dirty++
+	d.Touch(key)
+	return true
+}
+
+// Touch reports that the value at key changed, like Redis'
+// signalModifiedKey: WATCH and blocked clients are told through the
+// Modified hook. Key-level changes (SetKey, Delete, SetExpire, Persist)
+// call it themselves; commands that change a value in place call it
+// through command.Ctx.Changed.
+func (d *DB) Touch(key []byte) {
+	if d.ks.hooks.Modified != nil {
+		d.ks.hooks.Modified(d.ID, key)
+	}
 }
 
 // Len is the number of keys, including expired ones not yet deleted (as
@@ -151,9 +197,13 @@ func (d *DB) ExpiresLen() int { return d.expires.Len() }
 
 // Flush removes every key and returns how many there were.
 func (d *DB) Flush() int {
+	if d.ks.hooks.Flushing != nil {
+		d.ks.hooks.Flushing(d)
+	}
 	n := d.dict.Len()
 	d.dict.Clear()
 	d.expires.Clear()
+	d.ks.Dirty += int64(n)
 	return n
 }
 
@@ -181,10 +231,34 @@ func (d *DB) ForEach(now int64, fn func(key string, o *Object) bool) {
 	})
 }
 
+// Scan calls fn for the keys in the bucket(s) at cursor and returns the
+// next cursor, 0 when the walk is over (see dict.Dict.Scan). Expired keys
+// are included; fn must not modify the database, so the caller checks
+// expiration (which may delete) after Scan returns.
+func (d *DB) Scan(cursor uint64, fn func(key string, o *Object)) uint64 {
+	return d.dict.Scan(cursor, fn)
+}
+
 // Keyspace holds the numbered databases and their shared counters.
 type Keyspace struct {
 	dbs   []*DB
 	Stats Stats
+
+	// Dirty counts the changes made to the dataset, like Redis'
+	// server.dirty. Key-level changes (SetKey, Delete, SetExpire, Persist,
+	// Flush) count themselves; a command that modifies a value in place
+	// (LPUSH on an existing list ...) adds its own count. The executor
+	// propagates a write command only if it moved Dirty, and save points
+	// compare it with its value at the last save.
+	Dirty int64
+
+	// Loading is set while the dataset is read from disk. Keys do not
+	// expire meanwhile, as in Redis: a command later in the AOF may still
+	// use a key whose time has passed since it was written, and the master
+	// that wrote the file decided when keys expired (the DEL is in the file).
+	Loading bool
+
+	hooks Hooks
 
 	expireCursor int      // database where the next active expire cycle starts
 	sampleBuf    []string // reused by the active expire cycle
@@ -194,16 +268,49 @@ type Keyspace struct {
 func NewKeyspace(n int) *Keyspace {
 	ks := &Keyspace{dbs: make([]*DB, n)}
 	for i := range ks.dbs {
-		ks.dbs[i] = newDB(i, &ks.Stats)
+		ks.dbs[i] = newDB(i, ks)
 	}
 	return ks
 }
+
+// Hooks tell the executor about changes made inside the keyspace. Each
+// one may be nil.
+type Hooks struct {
+	// Expired is called for every key deleted because its time passed
+	// (lazy or active expiration). The executor propagates it as a DEL in
+	// the key's database.
+	Expired func(db int, key []byte)
+	// Modified is called after a key's value changed (see DB.Touch).
+	Modified func(db int, key []byte)
+	// Flushing is called before every key of d is removed (FLUSHDB,
+	// FLUSHALL), while they can still be looked up.
+	Flushing func(d *DB)
+}
+
+// SetHooks installs the hooks.
+func (ks *Keyspace) SetHooks(h Hooks) { ks.hooks = h }
 
 // DB returns database i; the caller checks the range with Count.
 func (ks *Keyspace) DB(i int) *DB { return ks.dbs[i] }
 
 // Count is the number of databases.
 func (ks *Keyspace) Count() int { return len(ks.dbs) }
+
+// Rehash advances resizes in progress in the databases' tables, spending
+// at most about budget, like Redis' activerehashing in serverCron: a
+// server with no traffic still finishes a resize and frees the old table.
+func (ks *Keyspace) Rehash(budget time.Duration) {
+	start := time.Now()
+	for _, d := range ks.dbs {
+		for _, more := range []func(time.Duration) bool{d.dict.RehashFor, d.expires.RehashFor} {
+			left := budget - time.Since(start)
+			if left <= 0 {
+				return
+			}
+			more(left)
+		}
+	}
+}
 
 // FlushAll empties every database and returns the number of keys removed.
 func (ks *Keyspace) FlushAll() int {

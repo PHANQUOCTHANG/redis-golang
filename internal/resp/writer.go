@@ -63,6 +63,10 @@ func (w *Writer) NullBulk() { w.buf = append(w.buf, "$-1\r\n"...) }
 // ArrayHeader writes "*n\r\n"; the caller then writes n elements.
 func (w *Writer) ArrayHeader(n int) { w.header('*', n) }
 
+// MapHeader starts a map of n key/value pairs; the caller then writes 2n
+// elements. RESP2 has no map type: it is a flat array of 2n elements.
+func (w *Writer) MapHeader(n int) { w.header('*', 2*n) }
+
 // NullArray writes the null array "*-1\r\n".
 func (w *Writer) NullArray() { w.buf = append(w.buf, "*-1\r\n"...) }
 

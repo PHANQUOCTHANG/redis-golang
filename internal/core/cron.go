@@ -6,8 +6,16 @@ import "time"
 // serverCron. Since it runs on the executor goroutine, it may touch the
 // keyspace, but every job must stay short: clients wait meanwhile.
 func (s *Server) serverCron() {
+	if s.shuttingDown {
+		return
+	}
 	now := time.Now().UnixMilli()
 	// Redis gives active expiration 25% of the cron period.
 	budget := time.Second / time.Duration(s.cfg.Hz) / 4
 	s.keyspace.ActiveExpireCycle(now, budget)
+	// Redis' activerehashing: 1ms per cron for resizes in progress.
+	s.keyspace.Rehash(time.Millisecond)
+	s.checkSavePoints(time.Now())
+	s.checkAutoRewrite()
+	s.startScheduledJobs()
 }

@@ -6,15 +6,63 @@ import (
 	"github.com/PHANQUOCTHANG/redis-golang/internal/command"
 )
 
+const errLoading = "LOADING Redis is loading the dataset in memory"
+
 // call runs one command for client c, in the order Redis' processCommand
-// checks things. Only lookup and arity exist so far; AUTH, MULTI, OOM and
-// propagation are added by later phases.
+// checks things: lookup and arity, persistence errors, the Pub/Sub
+// context, loading, then MULTI queuing. AUTH, OOM and replica checks are added by later phases.
 func (s *Server) call(c *command.Client, args [][]byte) {
 	cmd, errMsg := s.registry.Resolve(args)
 	if cmd == nil {
-		c.Reply.Error(errMsg)
+		if c.Tx.Active && equalFold(args[0], "exec") {
+			s.abortExec(c, errMsg) // EXEC with arguments
+			return
+		}
+		s.reject(c, errMsg)
 		return
 	}
+	flags := cmd.Flags
+	if cmd == s.execCmd && c.Tx.Active {
+		// EXEC is a write when the transaction holds one.
+		flags |= c.Tx.Flags
+	}
+	if msg := s.writeRefused(flags); msg != "" {
+		if cmd == s.execCmd && c.Tx.Active {
+			s.abortExec(c, msg)
+			return
+		}
+		s.reject(c, msg)
+		return
+	}
+	if c.Sub.Count() > 0 && !allowedWhileSubscribed(cmd) {
+		s.reject(c, pubsubContextError(cmd))
+		return
+	}
+	if s.load != nil && cmd.Flags&command.FlagLoading == 0 {
+		s.reject(c, errLoading)
+		return
+	}
+	switch {
+	case s.queues(c, cmd):
+		s.queue(c, cmd, args)
+	case cmd == s.execCmd:
+		s.execTransaction(c)
+	default:
+		s.exec(c, cmd, args)
+	}
+}
+
+// reject replies with an error before the command runs. Inside MULTI the
+// transaction is marked aborted: EXEC will refuse to run any of it.
+func (s *Server) reject(c *command.Client, msg string) {
+	if c.Tx.Active {
+		c.Tx.Aborted = true
+	}
+	c.Reply.Error(msg)
+}
+
+// exec runs a resolved command and propagates its effects.
+func (s *Server) exec(c *command.Client, cmd *command.Command, args [][]byte) {
 	x := &s.ctx
 	x.Client = c
 	x.Keyspace = s.keyspace
@@ -22,6 +70,6 @@ func (s *Server) call(c *command.Client, args [][]byte) {
 	// The logical time of the command: read once, used by every expiration
 	// check inside it.
 	x.Now = time.Now().UnixMilli()
-	cmd.Handler(x, args)
+	command.Call(x, cmd, args, s.emit)
 	x.Client = nil
 }

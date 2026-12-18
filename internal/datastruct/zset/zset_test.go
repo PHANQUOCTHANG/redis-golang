@@ -10,11 +10,11 @@ import (
 // check verifies that the map and the skiplist hold the same members.
 func check(t *testing.T, z *ZSet) {
 	t.Helper()
-	if z.zsl.Len() != len(z.dict) {
-		t.Fatalf("skiplist has %d members, map %d", z.zsl.Len(), len(z.dict))
+	if z.zsl.Len() != z.dict.Len() {
+		t.Fatalf("skiplist has %d members, map %d", z.zsl.Len(), z.dict.Len())
 	}
 	for n := z.zsl.First(); n != nil; n = n.Next() {
-		if s, ok := z.dict[n.Member]; !ok || s != n.Score {
+		if s, ok := z.dict.GetString(n.Member); !ok || s != n.Score {
 			t.Fatalf("member %q: skiplist score %v, map (%v, %v)", n.Member, n.Score, s, ok)
 		}
 	}

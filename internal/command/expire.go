@@ -76,10 +76,17 @@ func expireCmd(ms, absolute bool) Handler {
 				return
 			}
 		}
-		if when <= c.Now {
+		// While loading, a time in the past is stored as is (Redis'
+		// checkAlreadyExpired): the key may still be used by the commands
+		// that follow in the file.
+		if when <= c.Now && !c.Keyspace.Loading {
 			c.DB.Delete(key, c.Now) // a time in the past deletes the key at once
+			c.Propagate(bulk("DEL"), key)
 		} else {
 			c.DB.SetExpire(key, when)
+			// Relative times depend on this server's clock: always
+			// propagate the absolute time in ms.
+			c.Propagate(bulk("PEXPIREAT"), key, bulkInt(when))
 		}
 		c.Reply.Integer(1)
 	}

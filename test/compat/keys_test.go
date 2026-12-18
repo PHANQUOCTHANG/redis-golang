@@ -43,4 +43,25 @@ func init() {
 		many += fmt.Sprintf(" key:%d %d", i, i)
 	}
 	add("scan many keys", many, "~scan", "~scan COUNT 7", "~scan MATCH key:1*", "~scan COUNT 1000", "DBSIZE")
+
+	// Containers: small ones are listpacks in Redis (one reply), large ones
+	// hashtables (several); here always a dict. Only the union is compared.
+	bigHash, bigSet, bigZSet := "HSET bh", "SADD bs", "ZADD bz"
+	for i := range 300 {
+		bigHash += fmt.Sprintf(" f%d v%d", i, i)
+		bigSet += fmt.Sprintf(" m%d", i)
+		bigZSet += fmt.Sprintf(" %d.5 m%d", i, i)
+	}
+	add("hscan sscan zscan",
+		"HSET h a 1 b 2 c 3 ab 4", "~scan HSCAN h 0", "~scan HSCAN h 0 MATCH a*", "~scan HSCAN h 0 NOVALUES",
+		"~scan HSCAN h 0 COUNT 1 MATCH a* NOVALUES", "~scan HSCAN nokey 0",
+		"SADD s x y z xy", "~scan SSCAN s 0", "~scan SSCAN s 0 MATCH x*", "~scan SSCAN s 0 COUNT 2",
+		"ZADD z 1 a 2.5 b -inf c 1e20 d", "~scan ZSCAN z 0", "~scan ZSCAN z 0 MATCH [ab]",
+		bigHash, bigSet, bigZSet,
+		"~scan HSCAN bh 0", "~scan HSCAN bh 0 COUNT 7 MATCH f1*", "~scan HSCAN bh 0 NOVALUES",
+		"~scan SSCAN bs 0", "~scan SSCAN bs 0 COUNT 3", "~scan ZSCAN bz 0", "~scan ZSCAN bz 0 MATCH m2?",
+		"HSCAN h abc", "HSCAN h 0 COUNT 0", "HSCAN h 0 COUNT x", "HSCAN h 0 MATCH", "HSCAN h 0 TYPE string",
+		"SSCAN s 0 NOVALUES", "ZSCAN z 0 NOVALUES", "HSCAN nokey 0 BOGUS", "HSCAN nokey abc",
+		"SET str v", "HSCAN str 0", "SSCAN str 0", "ZSCAN str 0", "HSCAN h", "SSCAN s",
+	)
 }

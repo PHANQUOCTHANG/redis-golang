@@ -41,6 +41,17 @@ func selectDB(c *Ctx, args [][]byte) {
 
 // PING [message]
 func ping(c *Ctx, args [][]byte) {
+	if c.Sub.Count() > 0 && len(args) <= 2 {
+		// A subscribed RESP2 connection only carries arrays.
+		c.Reply.ArrayHeader(2)
+		c.Reply.BulkString("pong")
+		if len(args) == 1 {
+			c.Reply.BulkString("")
+		} else {
+			c.Reply.Bulk(args[1])
+		}
+		return
+	}
 	switch len(args) {
 	case 1:
 		c.Reply.SimpleString("PONG")

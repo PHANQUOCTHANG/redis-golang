@@ -19,3 +19,5 @@ services:
     profiles: ["tools"]
     depends_on: [redis-go, redis-ref]
     entrypoint: []
+    volumes:
+      - ./scripts:/scripts:ro

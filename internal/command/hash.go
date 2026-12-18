@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/PHANQUOCTHANG/redis-golang/internal/datastruct/dict"
 	"github.com/PHANQUOCTHANG/redis-golang/internal/db"
 )
 
@@ -12,8 +13,8 @@ import (
 // follow Redis 7.4 (t_hash.c). A hash never exists empty: HDEL of the last
 // field deletes the key.
 //
-// The hash is a Go map, so HGETALL, HKEYS and HVALS come in no particular
-// order, as for a large hash in Redis (small ones keep insertion order
+// The hash is a dict (field → value), so HGETALL, HKEYS and HVALS come in
+// no particular order, as for a large hash in Redis (small ones keep insertion order
 // there; clients must not rely on either).
 
 func registerHash(r *Registry) {
@@ -37,7 +38,7 @@ func registerHash(r *Registry) {
 
 // lookupHash returns the hash at key (nil if missing). If the key holds
 // another type it replies WRONGTYPE and returns ok=false.
-func lookupHash(c *Ctx, key []byte, write bool) (map[string][]byte, bool) {
+func lookupHash(c *Ctx, key []byte, write bool) (*dict.Dict[[]byte], bool) {
 	var o *db.Object
 	if write {
 		o = c.DB.LookupWrite(key, c.Now)
@@ -55,12 +56,12 @@ func lookupHash(c *Ctx, key []byte, write bool) (map[string][]byte, bool) {
 }
 
 // lookupOrCreateHash is Redis' hashTypeLookupWriteOrCreate.
-func lookupOrCreateHash(c *Ctx, key []byte) (map[string][]byte, bool) {
+func lookupOrCreateHash(c *Ctx, key []byte) (*dict.Dict[[]byte], bool) {
 	h, ok := lookupHash(c, key, true)
 	if !ok || h != nil {
 		return h, ok
 	}
-	h = make(map[string][]byte)
+	h = dict.New[[]byte]()
 	c.DB.SetKey(key, db.NewHash(h), false, c.Now)
 	return h, true
 }
@@ -78,12 +79,11 @@ func hset(c *Ctx, args [][]byte) {
 	}
 	created := 0
 	for i := 2; i < len(args); i += 2 {
-		f := string(args[i])
-		if _, exists := h[f]; !exists {
+		if h.Set(string(args[i]), args[i+1]) {
 			created++
 		}
-		h[f] = args[i+1]
 	}
+	c.Changed(args[1], (len(args)-2)/2)
 	if equalFold(args[0], "hmset") {
 		c.Reply.OK()
 		return
@@ -97,11 +97,12 @@ func hsetnx(c *Ctx, args [][]byte) {
 	if !ok {
 		return
 	}
-	if _, exists := h[string(args[2])]; exists {
+	if _, exists := h.Get(args[2]); exists {
 		c.Reply.Integer(0)
 		return
 	}
-	h[string(args[2])] = args[3]
+	h.Set(string(args[2]), args[3])
+	c.Changed(args[1], 1)
 	c.Reply.Integer(1)
 }
 
@@ -111,7 +112,7 @@ func hget(c *Ctx, args [][]byte) {
 	if !ok {
 		return
 	}
-	v, exists := h[string(args[2])] // a nil map reads as empty
+	v, exists := h.Get(args[2]) // a nil dict reads as empty
 	if !exists {
 		c.Reply.NullBulk()
 		return
@@ -127,7 +128,7 @@ func hmget(c *Ctx, args [][]byte) {
 	}
 	c.Reply.ArrayHeader(len(args) - 2)
 	for _, f := range args[2:] {
-		if v, exists := h[string(f)]; exists {
+		if v, exists := h.Get(f); exists {
 			c.Reply.Bulk(v)
 		} else {
 			c.Reply.NullBulk()
@@ -147,12 +148,12 @@ func hdel(c *Ctx, args [][]byte) {
 	}
 	deleted := 0
 	for _, f := range args[2:] {
-		if _, exists := h[string(f)]; exists {
-			delete(h, string(f))
+		if h.Delete(f) {
 			deleted++
 		}
 	}
-	if len(h) == 0 {
+	c.Changed(args[1], deleted)
+	if h.Len() == 0 {
 		c.DB.Delete(args[1], c.Now)
 	}
 	c.Reply.Integer(int64(deleted))
@@ -161,14 +162,15 @@ func hdel(c *Ctx, args [][]byte) {
 // HLEN key
 func hlen(c *Ctx, args [][]byte) {
 	if h, ok := lookupHash(c, args[1], false); ok {
-		c.Reply.Integer(int64(len(h)))
+		c.Reply.Integer(int64(h.Len()))
 	}
 }
 
 // HSTRLEN key field
 func hstrlen(c *Ctx, args [][]byte) {
 	if h, ok := lookupHash(c, args[1], false); ok {
-		c.Reply.Integer(int64(len(h[string(args[2])])))
+		v, _ := h.Get(args[2])
+		c.Reply.Integer(int64(len(v)))
 	}
 }
 
@@ -178,7 +180,7 @@ func hexists(c *Ctx, args [][]byte) {
 	if !ok {
 		return
 	}
-	if _, exists := h[string(args[2])]; exists {
+	if _, exists := h.Get(args[2]); exists {
 		c.Reply.Integer(1)
 	} else {
 		c.Reply.Integer(0)
@@ -192,19 +194,20 @@ func hgetallHandler(fields, values bool) Handler {
 		if !ok {
 			return
 		}
-		n := len(h)
+		n := h.Len()
 		if fields && values {
 			n *= 2
 		}
 		c.Reply.ArrayHeader(n)
-		for f, v := range h {
+		h.ForEach(func(f string, v []byte) bool {
 			if fields {
 				c.Reply.BulkString(f)
 			}
 			if values {
 				c.Reply.Bulk(v)
 			}
-		}
+			return true
+		})
 	}
 }
 
@@ -220,7 +223,7 @@ func hincrby(c *Ctx, args [][]byte) {
 		return
 	}
 	var cur int64
-	if v, exists := h[string(args[2])]; exists {
+	if v, exists := h.Get(args[2]); exists {
 		if cur, ok = ParseInt(v); !ok {
 			c.Reply.Error("ERR hash value is not an integer")
 			return
@@ -232,7 +235,8 @@ func hincrby(c *Ctx, args [][]byte) {
 		return
 	}
 	cur += incr
-	h[string(args[2])] = strconv.AppendInt(nil, cur, 10)
+	h.Set(string(args[2]), strconv.AppendInt(nil, cur, 10))
+	c.Changed(args[1], 1)
 	c.Reply.Integer(cur)
 }
 
@@ -252,7 +256,7 @@ func hincrbyfloat(c *Ctx, args [][]byte) {
 		return
 	}
 	cur := newLongDouble()
-	if v, exists := h[string(args[2])]; exists {
+	if v, exists := h.Get(args[2]); exists {
 		if cur, ok = parseLongDouble(v); !ok {
 			c.Reply.Error("ERR hash value is not a float")
 			return
@@ -264,6 +268,8 @@ func hincrbyfloat(c *Ctx, args [][]byte) {
 		return
 	}
 	s := formatLongDouble(sum)
-	h[string(args[2])] = s
+	h.Set(string(args[2]), s)
+	c.Changed(args[1], 1)
 	c.Reply.Bulk(s)
+	c.Propagate(bulk("HSET"), args[1], args[2], s) // the result, as INCRBYFLOAT
 }

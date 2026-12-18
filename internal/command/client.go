@@ -10,10 +10,6 @@ type Client struct {
 	// DB is the index of the selected database (SELECT).
 	DB int
 
-	// scan is the key snapshot of this client's SCAN in progress (MVP, see
-	// keys.go).
-	scan scanSnapshot
-
 	// Reply collects the replies of the batch being executed. The executor
 	// hands its bytes to the connection after the batch.
 	Reply resp.Writer
@@ -21,6 +17,119 @@ type Client struct {
 	// CloseAfterReply asks the executor to stop running this client's
 	// commands and close the connection once the replies are sent (QUIT).
 	CloseAfterReply bool
+
+	// ReplyPending is set by the executor while the client waits in its
+	// list of replies to hand out at the end of the loop iteration.
+	ReplyPending bool
+
+	// Tx is the transaction state (MULTI ... EXEC).
+	Tx Transaction
+	// Watch is the optimistic lock state (WATCH), owned by the executor.
+	Watch WatchState
+	// Sub holds the channels and patterns subscribed to (Pub/Sub).
+	Sub Subscriptions
+
+	// DenyBlocking is set while a command must not block the client:
+	// inside EXEC, while the AOF is replayed. A blocking command then
+	// behaves as if its timeout expired at once.
+	DenyBlocking bool
+}
+
+// Transaction is a client's MULTI state: the commands queued until EXEC.
+type Transaction struct {
+	// Active: MULTI was called and neither EXEC nor DISCARD yet.
+	Active bool
+	// Queue holds the commands to run at EXEC, in order.
+	Queue []Queued
+	// Aborted: a command was rejected while queuing (unknown command,
+	// wrong arity ...), so EXEC fails with EXECABORT.
+	Aborted bool
+	// Flags is the union of the queued commands' flags: EXEC of a
+	// transaction holding a write is refused like a write.
+	Flags Flags
+}
+
+// Subscriptions are a client's Pub/Sub channels and patterns, in the order
+// they were subscribed to.
+type Subscriptions struct {
+	Channels OrderedSet
+	Patterns OrderedSet
+}
+
+// Count is the number of subscriptions, as SUBSCRIBE replies report it.
+func (s *Subscriptions) Count() int { return s.Channels.Len() + s.Patterns.Len() }
+
+// OrderedSet is a set of strings that remembers insertion order.
+type OrderedSet struct {
+	index map[string]struct{}
+	order []string
+}
+
+// Add adds v and reports whether it was new.
+func (s *OrderedSet) Add(v string) bool {
+	if _, ok := s.index[v]; ok {
+		return false
+	}
+	if s.index == nil {
+		s.index = make(map[string]struct{})
+	}
+	s.index[v] = struct{}{}
+	s.order = append(s.order, v)
+	return true
+}
+
+// Remove removes v and reports whether it was there.
+func (s *OrderedSet) Remove(v string) bool {
+	if _, ok := s.index[v]; !ok {
+		return false
+	}
+	delete(s.index, v)
+	for i, o := range s.order {
+		if o == v {
+			s.order = append(s.order[:i], s.order[i+1:]...)
+			break
+		}
+	}
+	return true
+}
+
+// Has reports whether v is in the set.
+func (s *OrderedSet) Has(v string) bool {
+	_, ok := s.index[v]
+	return ok
+}
+
+// Len is the number of elements.
+func (s *OrderedSet) Len() int { return len(s.order) }
+
+// Values returns a copy of the elements, oldest first.
+func (s *OrderedSet) Values() []string { return append([]string(nil), s.order...) }
+
+// WatchState lists the keys a client watches. Dirty is set as soon as
+// one of them is modified: the next EXEC then fails.
+type WatchState struct {
+	Keys  []WatchedKey
+	Dirty bool
+}
+
+// WatchedKey is one watched key. Expired: the key was already logically
+// expired when WATCH ran, so its deletion is not a change.
+type WatchedKey struct {
+	DB      int
+	Key     string
+	Expired bool
+}
+
+// Queued is a command waiting in a transaction.
+type Queued struct {
+	Cmd  *Command
+	Args [][]byte
+}
+
+// Reset leaves the transaction: back to normal mode, queue dropped.
+func (t *Transaction) Reset() {
+	clear(t.Queue) // do not keep the arguments alive
+	*t = Transaction{Queue: t.Queue[:0]}
 }
 
 // NewClient returns the state for a freshly accepted connection.

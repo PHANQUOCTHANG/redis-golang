@@ -5,52 +5,55 @@
 // chosen uniformly at random, and a Go map cannot give one. Ranging over a
 // map starts at a random slot but continues to the next occupied one, so
 // members after long empty runs are picked far more often. Here members
-// live in a dense slice (a random index is uniform) and a map gives each
-// member's position. Removing moves the last member into the hole.
+// live in a dense slice (a random index is uniform) and a dict gives each
+// member's position; the dict's cursor also serves SSCAN. Removing moves the last member into the hole.
 package set
 
-import "math/rand/v2"
+import (
+	"math/rand/v2"
+
+	"github.com/PHANQUOCTHANG/redis-golang/internal/datastruct/dict"
+)
 
 // Set is a set of strings. The zero value is not usable; call New.
 type Set struct {
-	index   map[string]int
+	index   *dict.Dict[int]
 	members []string
 }
 
 // New returns an empty set with room for n members.
 func New(n int) *Set {
-	return &Set{index: make(map[string]int, n), members: make([]string, 0, n)}
+	return &Set{index: dict.New[int](), members: make([]string, 0, n)}
 }
 
 // Len returns the number of members.
 func (s *Set) Len() int { return len(s.members) }
 
-// Has reports whether m is a member. Looking up a []byte converted in the
-// index expression does not allocate.
+// Has reports whether m is a member.
 func (s *Set) Has(m []byte) bool {
-	_, ok := s.index[string(m)]
+	_, ok := s.index.Get(m)
 	return ok
 }
 
 // HasString is Has for a string.
 func (s *Set) HasString(m string) bool {
-	_, ok := s.index[m]
+	_, ok := s.index.GetString(m)
 	return ok
 }
 
 // Add inserts m and reports whether it was new.
 func (s *Set) Add(m string) bool {
-	if _, ok := s.index[m]; ok {
+	if _, ok := s.index.GetString(m); ok {
 		return false
 	}
-	s.index[m] = len(s.members)
+	s.index.Set(m, len(s.members))
 	s.members = append(s.members, m)
 	return true
 }
 
 // Remove deletes m and reports whether it was a member.
 func (s *Set) Remove(m []byte) bool {
-	i, ok := s.index[string(m)]
+	i, ok := s.index.Get(m)
 	if !ok {
 		return false
 	}
@@ -59,11 +62,11 @@ func (s *Set) Remove(m []byte) bool {
 }
 
 func (s *Set) removeAt(i int) {
-	delete(s.index, s.members[i])
+	s.index.DeleteString(s.members[i])
 	last := len(s.members) - 1
 	if i != last {
 		s.members[i] = s.members[last]
-		s.index[s.members[i]] = i
+		s.index.Set(s.members[i], i)
 	}
 	s.members[last] = ""
 	s.members = s.members[:last]
@@ -107,6 +110,12 @@ func (s *Set) RandomDistinct(n int) []string {
 		out = append(out, s.members[i])
 	}
 	return out
+}
+
+// Scan walks the members like dict.Dict.Scan: call with cursor 0, then
+// with the returned cursor until it is 0.
+func (s *Set) Scan(cursor uint64, fn func(member string)) uint64 {
+	return s.index.Scan(cursor, func(m string, _ int) { fn(m) })
 }
 
 // Members returns the members in no particular order. The slice belongs to

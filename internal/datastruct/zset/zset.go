@@ -1,4 +1,4 @@
-// Package zset is the value behind Redis' Sorted Set type: a map from
+// Package zset is the value behind Redis' Sorted Set type: a dict from
 // member to score for O(1) ZSCORE, next to a skiplist ordered by
 // (score, member) for ranks and ranges. Both always hold the same members.
 //
@@ -9,48 +9,51 @@ package zset
 import (
 	"math"
 
+	"github.com/PHANQUOCTHANG/redis-golang/internal/datastruct/dict"
 	"github.com/PHANQUOCTHANG/redis-golang/internal/datastruct/skiplist"
 )
 
 // ZSet is a sorted set. The zero value is not usable; call New.
 type ZSet struct {
-	dict map[string]float64
+	dict *dict.Dict[float64]
 	zsl  *skiplist.List
 }
 
 // New returns an empty sorted set.
 func New() *ZSet {
-	return &ZSet{dict: make(map[string]float64), zsl: skiplist.New()}
+	return &ZSet{dict: dict.New[float64](), zsl: skiplist.New()}
 }
 
 // Len returns the number of members.
-func (z *ZSet) Len() int { return len(z.dict) }
+func (z *ZSet) Len() int { return z.dict.Len() }
 
 // List is the ordered index, for walking ranges. Callers must not change
 // it: add and remove members through the ZSet.
 func (z *ZSet) List() *skiplist.List { return z.zsl }
 
-// Score returns the score of member. Converting a []byte in the index
-// expression does not allocate.
-func (z *ZSet) Score(member []byte) (float64, bool) {
-	s, ok := z.dict[string(member)]
-	return s, ok
+// Score returns the score of member.
+func (z *ZSet) Score(member []byte) (float64, bool) { return z.dict.Get(member) }
+
+// Scan walks the members like dict.Dict.Scan: call with cursor 0, then
+// with the returned cursor until it is 0.
+func (z *ZSet) Scan(cursor uint64, fn func(member string, score float64)) uint64 {
+	return z.dict.Scan(cursor, fn)
 }
 
 // Insert adds a member that is not in the set yet.
 func (z *ZSet) Insert(member string, score float64) {
-	z.dict[member] = score
+	z.dict.Set(member, score)
 	z.zsl.Insert(score, member)
 }
 
 // Remove deletes member and reports whether it was there.
 func (z *ZSet) Remove(member []byte) bool {
-	score, ok := z.dict[string(member)]
+	score, ok := z.dict.Get(member)
 	if !ok {
 		return false
 	}
 	m := string(member)
-	delete(z.dict, m)
+	z.dict.DeleteString(m)
 	z.zsl.Delete(score, m)
 	return true
 }
@@ -58,7 +61,7 @@ func (z *ZSet) Remove(member []byte) bool {
 // Rank returns the 0-based position of member, counted from the highest
 // score when reverse is set, and its score.
 func (z *ZSet) Rank(member []byte, reverse bool) (rank int, score float64, ok bool) {
-	score, ok = z.dict[string(member)]
+	score, ok = z.dict.Get(member)
 	if !ok {
 		return 0, 0, false
 	}
@@ -98,7 +101,7 @@ func (z *ZSet) Add(member []byte, score float64, flags AddFlags) (Outcome, float
 	if math.IsNaN(score) {
 		return NaN, 0
 	}
-	cur, exists := z.dict[string(member)]
+	cur, exists := z.dict.Get(member)
 	if !exists {
 		if flags&AddXX != 0 {
 			return Skipped, 0
@@ -122,12 +125,12 @@ func (z *ZSet) Add(member []byte, score float64, flags AddFlags) (Outcome, float
 		return Unchanged, score
 	}
 	m := string(member)
-	z.dict[m] = score
+	z.dict.Set(m, score)
 	z.zsl.UpdateScore(cur, m, score)
 	return Updated, score
 }
 
-func (z *ZSet) forget(n *skiplist.Node) { delete(z.dict, n.Member) }
+func (z *ZSet) forget(n *skiplist.Node) { z.dict.DeleteString(n.Member) }
 
 // DeleteRangeByRank removes the members at 0-based positions start..stop
 // and returns how many were removed.
