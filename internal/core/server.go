@@ -148,6 +148,8 @@ type Server struct {
 	// tasks runs functions on the executor for other goroutines (tests).
 	tasks        chan func()
 	shuttingDown bool // executor only: no command runs any more
+	// closeRequested: SHUTDOWN succeeded; close after this iteration.
+	closeRequested bool
 
 	stop      chan struct{}
 	execDone  chan struct{}
@@ -242,7 +244,13 @@ func (s *Server) Err() error { return s.fatalErr }
 
 // Close disconnects every client, stops the executor and closes the AOF
 // (flushed and fsynced). Replies not yet sent are dropped.
-func (s *Server) Close() error {
+func (s *Server) Close() error { return s.close(0) }
+
+// shutdownGrace is how long SHUTDOWN lets connections send the replies
+// already queued (those of the commands before SHUTDOWN) before closing.
+const shutdownGrace = time.Second
+
+func (s *Server) close(grace time.Duration) error {
 	if s.ln == nil {
 		return errors.New("server not started")
 	}
@@ -250,7 +258,11 @@ func (s *Server) Close() error {
 	s.closeOnce.Do(func() {
 		// Connections first: their reader goroutines may be waiting to hand
 		// events to the executor, which is still running here.
-		err = s.ln.Close()
+		if grace > 0 {
+			err = s.ln.Shutdown(grace)
+		} else {
+			err = s.ln.Close()
+		}
 		<-s.serveDone
 		close(s.stop)
 		<-s.execDone
@@ -297,6 +309,7 @@ func (s *Server) run() {
 				s.loadStep()
 			}
 			s.beforeSleep()
+			s.closeIfShuttingDown()
 			continue
 		}
 		select {
@@ -318,6 +331,16 @@ func (s *Server) run() {
 		}
 		s.beforeSleep()
 		s.armBlockTimer()
+		s.closeIfShuttingDown()
+	}
+}
+
+// closeIfShuttingDown starts closing the server once SHUTDOWN succeeded,
+// after beforeSleep handed out the replies of the commands before it.
+func (s *Server) closeIfShuttingDown() {
+	if s.closeRequested {
+		s.closeRequested = false
+		go s.close(shutdownGrace)
 	}
 }
 

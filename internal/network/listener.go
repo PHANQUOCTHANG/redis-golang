@@ -147,8 +147,14 @@ func (l *Listener) start(nc net.Conn) {
 }
 
 // Close stops accepting, closes every connection and waits for all
-// connection goroutines to exit.
-func (l *Listener) Close() error {
+// connection goroutines to exit. Replies not sent yet are dropped.
+func (l *Listener) Close() error { return l.close(0) }
+
+// Shutdown is Close, but each connection first sends the replies already
+// queued, for up to grace; then the remaining ones are closed.
+func (l *Listener) Shutdown(grace time.Duration) error { return l.close(grace) }
+
+func (l *Listener) close(grace time.Duration) error {
 	l.mu.Lock()
 	if l.closed {
 		l.mu.Unlock()
@@ -163,6 +169,21 @@ func (l *Listener) Close() error {
 	}
 	l.mu.Unlock()
 
+	if grace > 0 {
+		for _, c := range conns {
+			c.CloseAfterWrite()
+		}
+		flushed := make(chan struct{})
+		go func() {
+			l.wg.Wait()
+			close(flushed)
+		}()
+		select {
+		case <-flushed:
+			return err
+		case <-time.After(grace):
+		}
+	}
 	for _, c := range conns {
 		c.Close()
 	}
