@@ -31,7 +31,7 @@ func init() {
 	add("resp3 pubsub",
 		"~any HELLO 3",
 		"~replies=2 SUBSCRIBE a b", "PING", "SET k v", "GET k", "PUBSUB NUMSUB a b c",
-		"~replies=2 UNSUBSCRIBE", "UNSUBSCRIBE",
+		"~replies=2 UNSUBSCRIBE a b", "UNSUBSCRIBE",
 		"~any HELLO 2",
 	)
 	add("hello and reset",
