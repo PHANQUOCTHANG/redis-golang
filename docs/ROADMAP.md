@@ -197,9 +197,10 @@ Khi làm xong mỗi giai đoạn, phải tự trả lời được các câu dư
 
 ## 5. Quy trình làm việc
 
-- Mỗi feature một nhánh `feat/<tên-ngắn>` (ví dụ `feat/skiplist`, không kèm mã feature) tách từ `development`, merge lại khi đạt DoD.
+- Mỗi thay đổi một nhánh tách từ `development`: `feat/<tên-ngắn>` (ví dụ `feat/skiplist`, không kèm mã feature), `fix/…`, `docs/…`, `test/…`, `chore/…`.
+- Nhánh vào `development` **chỉ qua pull request**, merge khi CI xanh (test, crash, e2e, compat) và đạt DoD. Không commit hay merge thẳng vào `development`/`main`, kể cả tài liệu. Chi tiết trong [CONTRIBUTING.md](../CONTRIBUTING.md).
 - Commit theo Conventional Commits: `feat(resp): ...`, `fix(db): ...`, `test(zset): ...`, `docs: ...`.
-- `development` → `main` chỉ tại các mốc M1–M5, kèm tag (`v0.1.0` … `v1.0.0`).
+- `main` là nhánh production: chỉ nhận pull request từ `development` (CI chặn nguồn khác), tại các mốc M1–M5, kèm tag (`v0.1.0` … `v1.0.0`).
 - Cuối mỗi tuần: cập nhật cột **TT** trong file này, ghi số giờ thực tế nếu lệch nhiều so với ước lượng.
 
 | Mốc | Ngày | Tag |
