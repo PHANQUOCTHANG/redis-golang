@@ -1,7 +1,6 @@
 package core
 
 import (
-	"io"
 	"net"
 	"strings"
 	"testing"
@@ -24,15 +23,22 @@ func slowSubscriber(t *testing.T, s *Server, ch string) *testConn {
 	return sub
 }
 
-// waitClosed reads (and drops) what the server sent until it closes the
-// connection.
-func waitClosed(t *testing.T, c *testConn, within time.Duration) {
+// waitClients waits until the server has n clients. Reading the slow
+// client's socket to its end is no way to see it closed: on Linux, with
+// its tiny receive buffer, TCP backs off for seconds once the window was
+// full.
+func waitClients(t *testing.T, s *Server, n int) {
 	t.Helper()
-	_ = c.nc.SetReadDeadline(time.Now().Add(within))
-	if _, err := io.Copy(io.Discard, c.nc); err != nil {
-		if ne, ok := err.(net.Error); ok && ne.Timeout() {
-			t.Fatal("the server did not close the connection")
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		got := onExecutor(s, func() int { return len(s.clients) })
+		if got == n {
+			return
 		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d clients connected, want %d: the slow client was not disconnected", got, n)
+		}
+		time.Sleep(time.Millisecond)
 	}
 }
 
@@ -42,7 +48,7 @@ func TestSlowSubscriberHitsHardLimit(t *testing.T) {
 	s := startServer(t, func(c *Config) {
 		c.OutputLimitPubSub = network.OutputLimit{Class: "pubsub", Hard: 256 << 10}
 	})
-	sub := slowSubscriber(t, s, "c")
+	slowSubscriber(t, s, "c")
 	pub := dial(t, s)
 	msg := strings.Repeat("m", 8<<10)
 	start := time.Now()
@@ -59,7 +65,7 @@ func TestSlowSubscriberHitsHardLimit(t *testing.T) {
 	if d := time.Since(start); d > 5*time.Second {
 		t.Fatalf("publishing took %v: the slow subscriber slowed the publisher", d)
 	}
-	waitClosed(t, sub, 5*time.Second)
+	waitClients(t, s, 1)
 	if got := pub.do("PUBSUB", "NUMSUB", "c"); got != `["c" :0]` {
 		t.Fatalf("NUMSUB = %s", got)
 	}
@@ -71,7 +77,7 @@ func TestSlowSubscriberHitsSoftLimit(t *testing.T) {
 	s := startServer(t, func(c *Config) {
 		c.OutputLimitPubSub = network.OutputLimit{Class: "pubsub", Soft: 128 << 10, SoftFor: 200 * time.Millisecond}
 	})
-	sub := slowSubscriber(t, s, "c")
+	slowSubscriber(t, s, "c")
 	pub := dial(t, s)
 	msg := strings.Repeat("m", 4<<10)
 	start := time.Now()
@@ -87,7 +93,7 @@ func TestSlowSubscriberHitsSoftLimit(t *testing.T) {
 	if d := time.Since(start); d < 200*time.Millisecond {
 		t.Fatalf("disconnected after %v, before the soft limit time", d)
 	}
-	waitClosed(t, sub, 5*time.Second)
+	waitClients(t, s, 1)
 }
 
 // A subscriber that reads its messages is never disconnected, however

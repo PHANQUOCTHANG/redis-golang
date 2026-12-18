@@ -25,13 +25,14 @@ type BlockRequest struct {
 
 // BlockOn blocks the client on keys: the command produced no reply, and
 // the executor will run it again once a key may serve it. A client that
-// may not block (inside MULTI) gets the timeout reply at once instead.
-func (c *Ctx) BlockOn(keys [][]byte, deadline int64, timeoutReply func(w *resp.Writer)) {
+// may not block (inside MULTI) gets deniedReply at once instead. Every
+// list command times out with a null array, as in Redis.
+func (c *Ctx) BlockOn(keys [][]byte, deadline int64, deniedReply func(w *resp.Writer)) {
 	if c.DenyBlocking {
-		timeoutReply(&c.Reply)
+		deniedReply(&c.Reply)
 		return
 	}
-	c.Block = &BlockRequest{Keys: keys, Deadline: deadline, TimeoutReply: timeoutReply}
+	c.Block = &BlockRequest{Keys: keys, Deadline: deadline, TimeoutReply: nullArrayReply}
 }
 
 func nullArrayReply(w *resp.Writer) { w.NullArray() }
