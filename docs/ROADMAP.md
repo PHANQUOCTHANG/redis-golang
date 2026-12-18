@@ -129,7 +129,7 @@ Cột **Bài toán khó** là thứ cần hiểu sâu và là chất liệu đ�
 | F5.5 | INFO + SLOWLOG | Các section `server, clients, memory, persistence, stats, replication, keyspace`; `SLOWLOG GET/LEN/RESET` | Đúng định dạng `key:value\r\n` để công cụ giám sát đọc được | Test parse INFO | 4 | W13 | ☑ | §4.14 |
 | F5.6 | Quản lý client | `CLIENT LIST/ID/SETNAME/GETNAME/KILL`, `maxclients`, `timeout` client idle | Đóng kết nối an toàn từ executor | Integration test | 4 | W13 | ☑ | §4.14 |
 | F5.7 | Bảo mật | `requirepass`, `AUTH`, mặc định bind `127.0.0.1` (đã có từ F4.6: `requirepass` trong config, `HELLO AUTH` và lệnh `AUTH`; còn lại: chặn `NOAUTH`, cờ dòng lệnh) | `NOAUTH` chặn mọi lệnh **trừ** `AUTH/HELLO/QUIT/RESET` | Integration test | 3 | W13 | ☑ | §4.2, §4.14 |
-| F5.8 | Test eviction | Kịch bản ghi liên tục có giới hạn bộ nhớ | — | Kết quả ghi vào `BENCHMARK.md` | 2 | W13 | ☐ | §7 |
+| F5.8 | Test eviction | Kịch bản ghi liên tục có giới hạn bộ nhớ | — | Kết quả ghi vào `BENCHMARK.md` | 2 | W13 | ☑ | §7 |
 
 **M3 (14/03/2027): ĐIỂM DỪNG AN TOÀN.** Viết README và cập nhật CV ngay tại đây, dù có làm tiếp P6 hay không.
 
