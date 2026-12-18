@@ -27,6 +27,7 @@ const (
 	FlagStale                      // allowed on a replica with stale data
 	FlagFast                       // O(1) or O(log N); never blocks for long
 	FlagBlocking                   // may block the client (BLPOP ...)
+	FlagNoAuth                     // allowed before the client authenticated
 )
 
 var flagNames = []struct {
@@ -36,7 +37,7 @@ var flagNames = []struct {
 	{FlagWrite, "write"}, {FlagReadOnly, "readonly"}, {FlagDenyOOM, "denyoom"},
 	{FlagAdmin, "admin"}, {FlagPubSub, "pubsub"}, {FlagNoScript, "noscript"},
 	{FlagLoading, "loading"}, {FlagStale, "stale"}, {FlagFast, "fast"},
-	{FlagBlocking, "blocking"},
+	{FlagBlocking, "blocking"}, {FlagNoAuth, "no_auth"},
 }
 
 // Names returns the flag names as COMMAND INFO prints them.

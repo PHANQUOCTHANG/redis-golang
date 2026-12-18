@@ -6,11 +6,15 @@ import (
 	"github.com/PHANQUOCTHANG/redis-golang/internal/command"
 )
 
-const errLoading = "LOADING Redis is loading the dataset in memory"
+const (
+	errLoading = "LOADING Redis is loading the dataset in memory"
+	errNoAuth  = "NOAUTH Authentication required."
+)
 
 // call runs one command for client c, in the order Redis' processCommand
-// checks things: lookup and arity, maxmemory, persistence errors, the Pub/Sub
-// context, loading, then MULTI queuing. AUTH and replica checks are added by later phases.
+// checks things: lookup and arity, authentication, maxmemory, persistence
+// errors, the Pub/Sub context, loading, then MULTI queuing. Replica checks
+// come with replication.
 func (s *Server) call(c *command.Client, args [][]byte) {
 	cmd, errMsg := s.registry.Resolve(args)
 	c.LastActive = time.Now().UnixMilli()
@@ -23,6 +27,16 @@ func (s *Server) call(c *command.Client, args [][]byte) {
 			return
 		}
 		s.reject(c, errMsg)
+		return
+	}
+	if !c.Authenticated && cmd.Flags&command.FlagNoAuth == 0 {
+		// Nothing runs before AUTH: no data, no CONFIG, no INFO. Redis
+		// answers EXEC with EXECABORT here even outside MULTI.
+		if cmd == s.execCmd {
+			s.abortExec(c, errNoAuth)
+			return
+		}
+		s.reject(c, errNoAuth)
 		return
 	}
 	flags := cmd.Flags

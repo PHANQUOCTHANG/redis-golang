@@ -15,8 +15,8 @@ const RedisVersion = "7.4.0"
 func registerConnection(r *Registry) {
 	r.Register(&Command{Name: "ping", Arity: -1, Flags: FlagFast, Handler: ping})
 	r.Register(&Command{Name: "echo", Arity: 2, Flags: FlagFast, Handler: echo})
-	r.Register(&Command{Name: "quit", Arity: -1, Flags: FlagNoScript | FlagLoading | FlagStale | FlagFast, Handler: quit})
-	r.Register(&Command{Name: "hello", Arity: -1, Flags: FlagNoScript | FlagLoading | FlagStale | FlagFast, Handler: hello})
+	r.Register(&Command{Name: "quit", Arity: -1, Flags: FlagNoScript | FlagLoading | FlagStale | FlagFast | FlagNoAuth, Handler: quit})
+	r.Register(&Command{Name: "hello", Arity: -1, Flags: FlagNoScript | FlagLoading | FlagStale | FlagFast | FlagNoAuth, Handler: hello})
 	r.Register(&Command{Name: "select", Arity: 2, Flags: FlagLoading | FlagStale | FlagFast, Handler: selectDB})
 }
 

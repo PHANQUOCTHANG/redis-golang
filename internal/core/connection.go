@@ -7,14 +7,14 @@ import (
 )
 
 func (s *Server) registerConnectionCommands() {
-	flags := command.FlagNoScript | command.FlagLoading | command.FlagStale | command.FlagFast
+	flags := command.FlagNoScript | command.FlagLoading | command.FlagStale | command.FlagFast | command.FlagNoAuth
 	s.registry.Register(&command.Command{Name: "reset", Arity: 1, Flags: flags, Handler: s.resetCommand})
 	s.registry.Register(&command.Command{Name: "auth", Arity: -2, Flags: flags, Handler: s.authCommand})
 }
 
 // AUTH [username] password. Clients use it when HELLO AUTH is not
-// available or failed (go-redis does). Refusing other commands to an
-// unauthenticated client (NOAUTH) comes in phase 5.
+// available or failed (go-redis does). Until a client authenticates, the
+// dispatcher refuses every command but AUTH, HELLO, QUIT and RESET.
 func (s *Server) authCommand(c *command.Ctx, args [][]byte) {
 	if len(args) > 3 {
 		c.Reply.Error(command.ErrSyntax)
