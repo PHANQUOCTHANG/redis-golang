@@ -9,8 +9,8 @@ import (
 const errLoading = "LOADING Redis is loading the dataset in memory"
 
 // call runs one command for client c, in the order Redis' processCommand
-// checks things: lookup and arity, persistence errors, the Pub/Sub
-// context, loading, then MULTI queuing. AUTH, OOM and replica checks are added by later phases.
+// checks things: lookup and arity, maxmemory, persistence errors, the Pub/Sub
+// context, loading, then MULTI queuing. AUTH and replica checks are added by later phases.
 func (s *Server) call(c *command.Client, args [][]byte) {
 	cmd, errMsg := s.registry.Resolve(args)
 	if cmd == nil {
@@ -25,6 +25,14 @@ func (s *Server) call(c *command.Client, args [][]byte) {
 	if cmd == s.execCmd && c.Tx.Active {
 		// EXEC is a write when the transaction holds one.
 		flags |= c.Tx.Flags
+	}
+	if s.cfg.MaxMemory > 0 && s.performEvictions() == evictFail && s.rejectOnOOM(c, cmd, flags) {
+		if cmd == s.execCmd && c.Tx.Active {
+			s.abortExec(c, errOOM)
+			return
+		}
+		s.reject(c, errOOM)
+		return
 	}
 	if msg := s.writeRefused(flags); msg != "" {
 		if cmd == s.execCmd && c.Tx.Active {

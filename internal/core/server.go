@@ -70,6 +70,12 @@ type Config struct {
 
 	// Memory.
 
+	// MaxMemory is the limit of the dataset's estimated size in bytes
+	// (maxmemory); 0: no limit. Over it, keys are evicted by the policy.
+	MaxMemory int64
+	// MaxMemorySamples is how many keys eviction samples per database to
+	// pick one (maxmemory-samples): more is closer to true LRU, and slower.
+	MaxMemorySamples int
 	// MaxMemoryPolicy picks the keys to evict over maxmemory; with an LFU
 	// policy, accesses update a frequency counter instead of the last
 	// access time (OBJECT FREQ instead of OBJECT IDLETIME).
@@ -106,9 +112,10 @@ func DefaultConfig() Config {
 		AutoAOFRewritePercentage: 100,
 		AutoAOFRewriteMinSize:    64 << 20,
 
-		MaxMemoryPolicy: db.NoEviction,
-		LFULogFactor:    db.DefaultLFULogFactor,
-		LFUDecayTime:    db.DefaultLFUDecayTime,
+		MaxMemorySamples: 5,
+		MaxMemoryPolicy:  db.NoEviction,
+		LFULogFactor:     db.DefaultLFULogFactor,
+		LFUDecayTime:     db.DefaultLFUDecayTime,
 	}
 }
 
@@ -208,6 +215,7 @@ func New(cfg Config, log *slog.Logger) *Server {
 	s.applyMemoryConfig()
 	s.keyspace.SetHooks(db.Hooks{
 		Expired:  s.keyExpired,
+		Evicted:  s.keyEvicted,
 		Modified: s.keyModified,
 		Flushing: s.dbFlushing,
 	})

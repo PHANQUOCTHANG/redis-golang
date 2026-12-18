@@ -57,6 +57,12 @@ func main() {
 	flag.Func("client-output-buffer-limit",
 		`"<class> <hard> <soft> <seconds>", class normal or pubsub, e.g. "pubsub 32mb 8mb 60"; may be repeated`,
 		func(v string) error { return parseOutputLimit(&cfg, v) })
+	flag.Func("maxmemory", "limit of the dataset's estimated size, e.g. 100mb (default 0: no limit)", func(v string) error {
+		n, err := parseMemory(v)
+		cfg.MaxMemory = n
+		return err
+	})
+	flag.IntVar(&cfg.MaxMemorySamples, "maxmemory-samples", cfg.MaxMemorySamples, "keys sampled per database to pick one to evict")
 	flag.Func("maxmemory-policy", "noeviction, allkeys-lru, allkeys-lfu, allkeys-random, volatile-lru, volatile-lfu, volatile-random or volatile-ttl (default noeviction)",
 		func(v string) error {
 			p, err := db.ParsePolicy(strings.ToLower(v))
