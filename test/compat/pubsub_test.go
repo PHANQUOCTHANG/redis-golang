@@ -7,7 +7,9 @@ func init() {
 	add("subscribe and unsubscribe",
 		"~replies=2 SUBSCRIBE a b", "SUBSCRIBE a", "~replies=2 PSUBSCRIBE p* q?",
 		"GET k", "SET k v", "PUBSUB NUMPAT", "PING", "PING hi", "PING a b",
-		"UNSUBSCRIBE a", "UNSUBSCRIBE nope", "~replies=2 PUNSUBSCRIBE",
+		// Without arguments Redis unsubscribes in hash table order: name
+		// them when there are several.
+		"UNSUBSCRIBE a", "UNSUBSCRIBE nope", "~replies=2 PUNSUBSCRIBE p* q?",
 		"UNSUBSCRIBE", "UNSUBSCRIBE", "PUNSUBSCRIBE", "PING",
 	)
 	add("publish and pubsub",

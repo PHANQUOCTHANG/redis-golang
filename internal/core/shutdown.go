@@ -93,8 +93,8 @@ func (s *Server) prepareForShutdown(opts ShutdownOptions) error {
 	}
 
 	s.shuttingDown = true
+	s.closeRequested = true
 	s.log.Info("ready to exit, bye bye")
-	go s.Close()
 	return nil
 }
 

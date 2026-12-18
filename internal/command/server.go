@@ -21,7 +21,7 @@ func registerServer(r *Registry) {
 			}},
 			// redis-cli 7 sends COMMAND DOCS on connect to build its hints;
 			// an empty reply makes it fall back to its built-in help.
-			"docs": {Name: "docs", Arity: -2, Flags: meta, Handler: func(c *Ctx, _ [][]byte) { c.Reply.ArrayHeader(0) }},
+			"docs": {Name: "docs", Arity: -2, Flags: meta, Handler: func(c *Ctx, _ [][]byte) { c.Reply.MapHeader(0) }},
 			"count": {Name: "count", Arity: 2, Flags: meta, Handler: func(c *Ctx, _ [][]byte) {
 				c.Reply.Integer(int64(r.Len()))
 			}},
@@ -52,7 +52,7 @@ func writeCommandEntry(c *Ctx, cmd *Command) {
 	c.Reply.BulkString(cmd.FullName())
 	c.Reply.Integer(int64(cmd.Arity))
 	names := cmd.Flags.Names()
-	c.Reply.ArrayHeader(len(names))
+	c.Reply.SetHeader(len(names))
 	for _, n := range names {
 		c.Reply.SimpleString(n)
 	}

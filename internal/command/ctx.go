@@ -16,6 +16,9 @@ type Ctx struct {
 	// Now is the command's logical time (unix ms), read once before the
 	// command runs. Every expiration check in the command uses it.
 	Now int64
+	// Authenticate checks credentials (HELLO AUTH); nil accepts the
+	// "default" user with any password.
+	Authenticate func(user, pass []byte) bool
 
 	// Propagation state of the running command (see Call).
 	prop    [][][]byte

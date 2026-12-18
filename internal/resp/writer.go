@@ -2,11 +2,19 @@ package resp
 
 import "strconv"
 
-// Writer encodes RESP2 replies into an in-memory buffer. It never fails and
+// Writer encodes replies into an in-memory buffer. It never fails and
 // never touches the network: the caller hands Bytes() to a connection writer.
+//
+// Proto is the protocol the client chose with HELLO: 2 (the default, also
+// for 0) or 3. Handlers write the same calls either way; the RESP3-only
+// types (map, set, double, null, push) have a RESP2 fallback.
 type Writer struct {
-	buf []byte
+	buf   []byte
+	Proto int
 }
+
+// RESP3 reports whether replies use RESP3.
+func (w *Writer) RESP3() bool { return w.Proto == 3 }
 
 // Bytes returns the encoded replies. The slice is valid until the next write or Reset.
 func (w *Writer) Bytes() []byte { return w.buf }
@@ -57,18 +65,68 @@ func (w *Writer) BulkString(s string) {
 	w.buf = append(w.buf, '\r', '\n')
 }
 
-// NullBulk writes the null bulk string "$-1\r\n".
-func (w *Writer) NullBulk() { w.buf = append(w.buf, "$-1\r\n"...) }
+// NullBulk writes the null bulk string "$-1\r\n" (RESP3: the null "_").
+func (w *Writer) NullBulk() {
+	if w.RESP3() {
+		w.buf = append(w.buf, "_\r\n"...)
+		return
+	}
+	w.buf = append(w.buf, "$-1\r\n"...)
+}
 
 // ArrayHeader writes "*n\r\n"; the caller then writes n elements.
 func (w *Writer) ArrayHeader(n int) { w.header('*', n) }
 
 // MapHeader starts a map of n key/value pairs; the caller then writes 2n
 // elements. RESP2 has no map type: it is a flat array of 2n elements.
-func (w *Writer) MapHeader(n int) { w.header('*', 2*n) }
+func (w *Writer) MapHeader(n int) {
+	if w.RESP3() {
+		w.header('%', n)
+		return
+	}
+	w.header('*', 2*n)
+}
 
-// NullArray writes the null array "*-1\r\n".
-func (w *Writer) NullArray() { w.buf = append(w.buf, "*-1\r\n"...) }
+// SetHeader starts a set of n elements (an array in RESP2).
+func (w *Writer) SetHeader(n int) {
+	if w.RESP3() {
+		w.header('~', n)
+		return
+	}
+	w.header('*', n)
+}
+
+// PushHeader starts an out-of-band message of n elements, such as a
+// Pub/Sub message (an array in RESP2).
+func (w *Writer) PushHeader(n int) {
+	if w.RESP3() {
+		w.header('>', n)
+		return
+	}
+	w.header('*', n)
+}
+
+// Double writes a floating point number already formatted the way Redis
+// prints it (inf, -inf, nan, or the shortest exact decimal): a RESP3
+// double, or a bulk string in RESP2.
+func (w *Writer) Double(formatted []byte) {
+	if w.RESP3() {
+		w.buf = append(w.buf, ',')
+		w.buf = append(w.buf, formatted...)
+		w.buf = append(w.buf, '\r', '\n')
+		return
+	}
+	w.Bulk(formatted)
+}
+
+// NullArray writes the null array "*-1\r\n" (RESP3: the null "_").
+func (w *Writer) NullArray() {
+	if w.RESP3() {
+		w.buf = append(w.buf, "_\r\n"...)
+		return
+	}
+	w.buf = append(w.buf, "*-1\r\n"...)
+}
 
 // OK writes "+OK\r\n".
 func (w *Writer) OK() { w.buf = append(w.buf, "+OK\r\n"...) }

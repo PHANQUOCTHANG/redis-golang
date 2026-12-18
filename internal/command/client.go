@@ -9,6 +9,9 @@ type Client struct {
 	Name string
 	// DB is the index of the selected database (SELECT).
 	DB int
+	// Authenticated: the client may run commands. Without requirepass
+	// every client is.
+	Authenticated bool
 
 	// Reply collects the replies of the batch being executed. The executor
 	// hands its bytes to the connection after the batch.
@@ -28,6 +31,10 @@ type Client struct {
 	Watch WatchState
 	// Sub holds the channels and patterns subscribed to (Pub/Sub).
 	Sub Subscriptions
+
+	// Block is set by a blocking command that found nothing to serve; the
+	// executor takes it and blocks the client (see Ctx.BlockOn).
+	Block *BlockRequest
 
 	// DenyBlocking is set while a command must not block the client:
 	// inside EXEC, while the AOF is replayed. A blocking command then
@@ -134,5 +141,5 @@ func (t *Transaction) Reset() {
 
 // NewClient returns the state for a freshly accepted connection.
 func NewClient(id uint64) *Client {
-	return &Client{ID: id}
+	return &Client{ID: id, Authenticated: true, Reply: resp.Writer{Proto: 2}}
 }

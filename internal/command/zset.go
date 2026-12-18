@@ -68,10 +68,11 @@ func deleteIfEmptyZSet(c *Ctx, key []byte, z *zsetds.ZSet) {
 	}
 }
 
-// replyDouble sends a score as a bulk string, formatted like Redis.
+// replyDouble sends a score formatted like Redis: a RESP3 double, or a
+// bulk string in RESP2.
 func replyDouble(c *Ctx, f float64) {
 	var buf [32]byte
-	c.Reply.Bulk(appendDouble(buf[:0], f))
+	c.Reply.Double(appendDouble(buf[:0], f))
 }
 
 // ZADD key [NX|XX] [GT|LT] [CH] [INCR] score member [score member ...]
@@ -548,12 +549,17 @@ func zrangeHandler(typ rangeType, dir rangeDir, store bool) Handler {
 			c.Reply.Integer(int64(len(nodes)))
 			return
 		}
-		if withScores {
+		// RESP3 nests each member with its score: [[m1, s1], [m2, s2]].
+		nested := withScores && c.Reply.RESP3()
+		if withScores && !nested {
 			c.Reply.ArrayHeader(2 * len(nodes))
 		} else {
 			c.Reply.ArrayHeader(len(nodes))
 		}
 		for _, n := range nodes {
+			if nested {
+				c.Reply.ArrayHeader(2)
+			}
 			c.Reply.BulkString(n.Member)
 			if withScores {
 				replyDouble(c, n.Score)
@@ -700,7 +706,14 @@ func zpopHandler(fromMax bool) Handler {
 			return
 		}
 		n := min(count, int64(z.Len()))
-		c.Reply.ArrayHeader(int(2 * n))
+		// With a count, RESP3 nests [member, score] pairs; without one
+		// the reply stays a flat pair.
+		nested := len(args) == 3 && c.Reply.RESP3()
+		if nested {
+			c.Reply.ArrayHeader(int(n))
+		} else {
+			c.Reply.ArrayHeader(int(2 * n))
+		}
 		l := z.List()
 		for range n {
 			x := l.First()
@@ -708,6 +721,9 @@ func zpopHandler(fromMax bool) Handler {
 				x = l.Last()
 			}
 			member, score := x.Member, x.Score
+			if nested {
+				c.Reply.ArrayHeader(2)
+			}
 			c.Reply.BulkString(member)
 			replyDouble(c, score)
 			z.Remove([]byte(member))

@@ -24,13 +24,20 @@ type Config struct {
 	Port int
 	// MaxBatch caps the pipelined commands one event may carry.
 	MaxBatch int
-	// OutputLimit is the most reply bytes queued per client before it is
-	// disconnected (a hard limit; per-class limits come with pub/sub).
-	OutputLimit int
+	// OutputLimitNormal and OutputLimitPubSub are the output buffer
+	// limits of normal clients and of clients subscribed to Pub/Sub
+	// (client-output-buffer-limit). A subscriber that does not read its
+	// messages is disconnected instead of making the server hold them.
+	OutputLimitNormal network.OutputLimit
+	OutputLimitPubSub network.OutputLimit
 	// Databases is the number of numbered databases (SELECT 0..n-1).
 	Databases int
 	// Hz is how many times per second the cron runs (active expiration ...).
 	Hz int
+	// RequirePass is the password of the "default" user (requirepass);
+	// empty: none. For now only HELLO AUTH checks it: the AUTH command and
+	// refusing commands with NOAUTH come in phase 5.
+	RequirePass string
 
 	// Persistence.
 
@@ -67,18 +74,22 @@ type Config struct {
 // (cmd/redis-server) turns on Redis' defaults.
 func DefaultConfig() Config {
 	return Config{
-		Bind:             "127.0.0.1",
-		Port:             6380,
-		MaxBatch:         1024,
-		OutputLimit:      256 << 20,
-		Databases:        16,
-		Hz:               10,
-		Dir:              ".",
-		AppendFilename:   "appendonly.aof",
-		AppendDirname:    "appendonlydir",
-		AppendFsync:      aof.FsyncEverySec,
-		AOFLoadTruncated: true,
-		DBFilename:       "dump.rdb",
+		Bind:     "127.0.0.1",
+		Port:     6380,
+		MaxBatch: 1024,
+		// Redis sets no limit for normal clients; this server keeps a hard
+		// one until maxmemory exists, so one client cannot take all memory.
+		OutputLimitNormal: network.OutputLimit{Class: "normal", Hard: 256 << 20},
+		// Redis' default: pubsub 32mb 8mb 60.
+		OutputLimitPubSub: network.OutputLimit{Class: "pubsub", Hard: 32 << 20, Soft: 8 << 20, SoftFor: 60 * time.Second},
+		Databases:         16,
+		Hz:                10,
+		Dir:               ".",
+		AppendFilename:    "appendonly.aof",
+		AppendDirname:     "appendonlydir",
+		AppendFsync:       aof.FsyncEverySec,
+		AOFLoadTruncated:  true,
+		DBFilename:        "dump.rdb",
 
 		StopWritesOnBgsaveError:  true,
 		AutoAOFRewritePercentage: 100,
@@ -104,6 +115,8 @@ type Server struct {
 	// watched maps each watched key to the clients watching it.
 	watched map[watchKey][]*command.Client
 	pubsub  pubsub
+	// blocking holds the clients parked by blocking commands (BLPOP ...).
+	blocking blockingState
 	// connOf finds the connection of a client, to hand it replies that
 	// are not answers to its own commands (Pub/Sub messages).
 	connOf map[*command.Client]*network.Conn
@@ -135,6 +148,8 @@ type Server struct {
 	// tasks runs functions on the executor for other goroutines (tests).
 	tasks        chan func()
 	shuttingDown bool // executor only: no command runs any more
+	// closeRequested: SHUTDOWN succeeded; close after this iteration.
+	closeRequested bool
 
 	stop      chan struct{}
 	execDone  chan struct{}
@@ -164,6 +179,7 @@ func New(cfg Config, log *slog.Logger) *Server {
 		clients:     make(map[*network.Conn]*command.Client),
 		watched:     make(map[watchKey][]*command.Client),
 		connOf:      make(map[*command.Client]*network.Conn),
+		blocking:    newBlockingState(),
 		loadClient:  command.NewClient(0),
 		bgDone:      make(chan bgResult, 1),
 		shutdownReq: make(chan shutdownRequest),
@@ -183,6 +199,8 @@ func New(cfg Config, log *slog.Logger) *Server {
 	s.registerTransactionCommands()
 	s.registerWatchCommands()
 	s.registerPubSubCommands()
+	s.registerConnectionCommands()
+	s.ctx.Authenticate = s.authenticate
 	return s
 }
 
@@ -196,7 +214,7 @@ func (s *Server) Start() error {
 	addr := net.JoinHostPort(s.cfg.Bind, strconv.Itoa(s.cfg.Port))
 	ln, err := network.Listen(addr, s.events, network.Options{
 		MaxBatch:    s.cfg.MaxBatch,
-		OutputLimit: s.cfg.OutputLimit,
+		OutputLimit: s.cfg.OutputLimitNormal,
 		Logger:      s.log,
 	})
 	if err != nil {
@@ -226,7 +244,13 @@ func (s *Server) Err() error { return s.fatalErr }
 
 // Close disconnects every client, stops the executor and closes the AOF
 // (flushed and fsynced). Replies not yet sent are dropped.
-func (s *Server) Close() error {
+func (s *Server) Close() error { return s.close(0) }
+
+// shutdownGrace is how long SHUTDOWN lets connections send the replies
+// already queued (those of the commands before SHUTDOWN) before closing.
+const shutdownGrace = time.Second
+
+func (s *Server) close(grace time.Duration) error {
 	if s.ln == nil {
 		return errors.New("server not started")
 	}
@@ -234,7 +258,11 @@ func (s *Server) Close() error {
 	s.closeOnce.Do(func() {
 		// Connections first: their reader goroutines may be waiting to hand
 		// events to the executor, which is still running here.
-		err = s.ln.Close()
+		if grace > 0 {
+			err = s.ln.Shutdown(grace)
+		} else {
+			err = s.ln.Close()
+		}
 		<-s.serveDone
 		close(s.stop)
 		<-s.execDone
@@ -281,6 +309,7 @@ func (s *Server) run() {
 				s.loadStep()
 			}
 			s.beforeSleep()
+			s.closeIfShuttingDown()
 			continue
 		}
 		select {
@@ -295,10 +324,23 @@ func (s *Server) run() {
 			req.reply <- s.prepareForShutdown(req.opts)
 		case fn := <-s.tasks:
 			fn()
+		case <-s.blocking.timer.C:
+			s.blockTimeouts()
 		case <-s.stop:
 			return
 		}
 		s.beforeSleep()
+		s.armBlockTimer()
+		s.closeIfShuttingDown()
+	}
+}
+
+// closeIfShuttingDown starts closing the server once SHUTDOWN succeeded,
+// after beforeSleep handed out the replies of the commands before it.
+func (s *Server) closeIfShuttingDown() {
+	if s.closeRequested {
+		s.closeRequested = false
+		go s.close(shutdownGrace)
 	}
 }
 
@@ -336,6 +378,7 @@ func (s *Server) handle(ev network.Event) {
 	switch ev.Kind {
 	case network.EventOpen:
 		c := command.NewClient(ev.Conn.ID())
+		c.Authenticated = s.cfg.RequirePass == ""
 		s.clients[ev.Conn] = c
 		s.connOf[c] = ev.Conn
 
@@ -358,21 +401,40 @@ func (s *Server) handle(ev network.Event) {
 		if c == nil || s.shuttingDown {
 			return
 		}
-		for _, args := range ev.Commands {
-			if c.CloseAfterReply || s.shuttingDown {
-				break
-			}
-			s.call(c, args)
-		}
-		if ev.Err != nil && !c.CloseAfterReply {
-			c.Reply.Error("ERR " + ev.Err.Error())
-			c.CloseAfterReply = true
-		}
+		s.runCommands(c, ev.Commands, ev.Err)
 		if !c.ReplyPending {
 			c.ReplyPending = true
 			s.pending = append(s.pending, pendingReply{conn: ev.Conn, c: c})
 		}
 	}
+}
+
+// runCommands runs a client's commands in order. protoErr is a protocol
+// error found after them: it is answered after their replies, then the
+// connection closes. If a command blocks the client, the commands after
+// it (and protoErr) wait until it is unblocked.
+func (s *Server) runCommands(c *command.Client, cmds [][][]byte, protoErr error) {
+	for i, args := range cmds {
+		if c.CloseAfterReply || s.shuttingDown {
+			return
+		}
+		if b := s.blocking.clients[c]; b != nil {
+			b.deferred = append(b.deferred, cmds[i:]...)
+			b.deferredErr = protoErr
+			return
+		}
+		s.call(c, args)
+		s.handleReadyKeys()
+	}
+	if protoErr == nil || c.CloseAfterReply {
+		return
+	}
+	if b := s.blocking.clients[c]; b != nil {
+		b.deferredErr = protoErr
+		return
+	}
+	c.Reply.Error("ERR " + protoErr.Error())
+	c.CloseAfterReply = true
 }
 
 // beforeSleep runs at the end of every loop iteration, like Redis'

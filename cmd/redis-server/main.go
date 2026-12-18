@@ -12,8 +12,10 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/PHANQUOCTHANG/redis-golang/internal/core"
+	"github.com/PHANQUOCTHANG/redis-golang/internal/network"
 	"github.com/PHANQUOCTHANG/redis-golang/internal/persistence/aof"
 )
 
@@ -51,6 +53,9 @@ func main() {
 		cfg.AutoAOFRewriteMinSize = n
 		return err
 	})
+	flag.Func("client-output-buffer-limit",
+		`"<class> <hard> <soft> <seconds>", class normal or pubsub, e.g. "pubsub 32mb 8mb 60"; may be repeated`,
+		func(v string) error { return parseOutputLimit(&cfg, v) })
 	flag.Parse()
 
 	var level slog.Level
@@ -108,6 +113,36 @@ func yesNo(p *bool, name, usage string) {
 		}
 		return nil
 	})
+}
+
+// parseOutputLimit parses a client-output-buffer-limit setting.
+func parseOutputLimit(cfg *core.Config, v string) error {
+	f := strings.Fields(v)
+	if len(f) != 4 {
+		return fmt.Errorf("want <class> <hard> <soft> <seconds>, got %q", v)
+	}
+	hard, err := parseMemory(f[1])
+	if err != nil {
+		return err
+	}
+	soft, err := parseMemory(f[2])
+	if err != nil {
+		return err
+	}
+	secs, err := strconv.ParseInt(f[3], 10, 64)
+	if err != nil || secs < 0 {
+		return fmt.Errorf("invalid seconds %q", f[3])
+	}
+	l := network.OutputLimit{Class: f[0], Hard: int(hard), Soft: int(soft), SoftFor: time.Duration(secs) * time.Second}
+	switch f[0] {
+	case "normal":
+		cfg.OutputLimitNormal = l
+	case "pubsub":
+		cfg.OutputLimitPubSub = l
+	default:
+		return fmt.Errorf("unknown client class %q (normal or pubsub)", f[0])
+	}
+	return nil
 }
 
 // parseMemory parses a size as redis.conf writes it: 1024, 1k, 64mb, 1gb.

@@ -52,8 +52,12 @@ func (s *Server) registerPubSubCommands() {
 }
 
 // allowedWhileSubscribed: in RESP2 a subscribed connection only carries
-// Pub/Sub messages, so it may only send these commands.
-func allowedWhileSubscribed(cmd *command.Command) bool {
+// Pub/Sub messages, so it may only send these commands. RESP3 tells
+// messages (pushes) from replies, so there any command is allowed.
+func allowedWhileSubscribed(c *command.Client, cmd *command.Command) bool {
+	if c.Sub.Count() == 0 || c.Reply.RESP3() {
+		return true
+	}
 	switch cmd.FullName() {
 	case "subscribe", "unsubscribe", "psubscribe", "punsubscribe", "ssubscribe", "sunsubscribe",
 		"ping", "quit", "reset":
@@ -71,6 +75,7 @@ func (s *Server) subscribeCommand(c *command.Ctx, args [][]byte) {
 		}
 		replySubscription(c.Client, "subscribe", ch)
 	}
+	s.updateClientClass(c.Client)
 }
 
 // PSUBSCRIBE pattern [pattern ...]
@@ -82,16 +87,33 @@ func (s *Server) psubscribeCommand(c *command.Ctx, args [][]byte) {
 		}
 		replySubscription(c.Client, "psubscribe", p)
 	}
+	s.updateClientClass(c.Client)
 }
 
 // UNSUBSCRIBE [channel ...]: without arguments, from every channel.
 func (s *Server) unsubscribeCommand(c *command.Ctx, args [][]byte) {
 	s.unsubscribe(c.Client, args[1:], false, true)
+	s.updateClientClass(c.Client)
 }
 
 // PUNSUBSCRIBE [pattern ...]: without arguments, from every pattern.
 func (s *Server) punsubscribeCommand(c *command.Ctx, args [][]byte) {
 	s.unsubscribe(c.Client, args[1:], true, true)
+	s.updateClientClass(c.Client)
+}
+
+// updateClientClass gives a client the output buffer limit of its class:
+// pubsub while it has a subscription, normal otherwise.
+func (s *Server) updateClientClass(c *command.Client) {
+	conn := s.connOf[c]
+	if conn == nil {
+		return
+	}
+	if c.Sub.Count() > 0 {
+		conn.SetOutputLimit(s.cfg.OutputLimitPubSub)
+	} else {
+		conn.SetOutputLimit(s.cfg.OutputLimitNormal)
+	}
 }
 
 // unsubscribe removes c from the given channels (or patterns), from all
@@ -141,8 +163,9 @@ func replySubscription(c *command.Client, kind string, name []byte) {
 	c.Reply.Integer(int64(c.Sub.Count()))
 }
 
-// pushHeader starts an out-of-band message (an array in RESP2).
-func pushHeader(c *command.Client, n int) { c.Reply.ArrayHeader(n) }
+// pushHeader starts an out-of-band message: a RESP3 push, an array in
+// RESP2.
+func pushHeader(c *command.Client, n int) { c.Reply.PushHeader(n) }
 
 // PUBLISH channel message: the reply is the number of deliveries.
 func (s *Server) publishCommand(c *command.Ctx, args [][]byte) {
@@ -192,8 +215,9 @@ func (s *Server) pubsubChannels(c *command.Ctx, args [][]byte) {
 }
 
 // PUBSUB NUMSUB [channel ...]: channel, subscriber count, for each one.
+// A flat array even in RESP3, as in Redis 7.4.
 func (s *Server) pubsubNumsub(c *command.Ctx, args [][]byte) {
-	c.Reply.MapHeader(len(args) - 2)
+	c.Reply.ArrayHeader(2 * (len(args) - 2))
 	for _, ch := range args[2:] {
 		c.Reply.Bulk(ch)
 		c.Reply.Integer(int64(len(s.pubsub.channels[string(ch)])))
