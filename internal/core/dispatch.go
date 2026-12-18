@@ -14,6 +14,10 @@ const errLoading = "LOADING Redis is loading the dataset in memory"
 func (s *Server) call(c *command.Client, args [][]byte) {
 	cmd, errMsg := s.registry.Resolve(args)
 	if cmd == nil {
+		if c.Tx.Active && equalFold(args[0], "exec") {
+			s.abortExec(c, errMsg) // EXEC with arguments
+			return
+		}
 		s.reject(c, errMsg)
 		return
 	}

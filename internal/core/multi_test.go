@@ -82,6 +82,11 @@ func TestMultiErrors(t *testing.T) {
 		{"EXISTS k", ":0"},
 		{"MULTI", "+OK"},
 		{"EXEC", "[]"},
+		// EXEC refused as a command ends the transaction.
+		{"MULTI", "+OK"},
+		{"SET k v", "+QUEUED"},
+		{"EXEC x", "-EXECABORT Transaction discarded because of: wrong number of arguments for 'exec' command"},
+		{"EXEC", "-" + errExecNoMulti},
 	} {
 		if got := c.do(strings.Fields(st.cmd)...); got != st.want {
 			t.Fatalf("%s = %s, want %s", st.cmd, got, st.want)
