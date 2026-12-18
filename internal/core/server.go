@@ -34,6 +34,10 @@ type Config struct {
 	Databases int
 	// Hz is how many times per second the cron runs (active expiration ...).
 	Hz int
+	// RequirePass is the password of the "default" user (requirepass);
+	// empty: none. For now only HELLO AUTH checks it: the AUTH command and
+	// refusing commands with NOAUTH come in phase 5.
+	RequirePass string
 
 	// Persistence.
 
@@ -195,6 +199,8 @@ func New(cfg Config, log *slog.Logger) *Server {
 	s.registerTransactionCommands()
 	s.registerWatchCommands()
 	s.registerPubSubCommands()
+	s.registerConnectionCommands()
+	s.ctx.Authenticate = s.authenticate
 	return s
 }
 
@@ -372,6 +378,7 @@ func (s *Server) handle(ev network.Event) {
 	switch ev.Kind {
 	case network.EventOpen:
 		c := command.NewClient(ev.Conn.ID())
+		c.Authenticated = s.cfg.RequirePass == ""
 		s.clients[ev.Conn] = c
 		s.connOf[c] = ev.Conn
 

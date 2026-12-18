@@ -183,13 +183,36 @@ func (r *Reader) readValue(depth int) (Value, error) {
 			return Value{}, err
 		}
 		return Value{Type: t, Str: s}, nil
-	case Array:
+	case Null:
+		return Value{Type: t}, nil
+	case Double, Boolean, BigNumber:
+		return Value{Type: t, Str: bytes.Clone(body)}, nil
+	case Verbatim:
+		n, ok := parseInt(body)
+		if !ok || n < 0 || n > r.MaxBulkLen {
+			return Value{}, protoErr("invalid bulk length")
+		}
+		s, err := r.readBulkBody(n)
+		if err != nil {
+			return Value{}, err
+		}
+		return Value{Type: t, Str: s}, nil
+	case Array, Map, Set, Push:
 		n, ok := parseInt(body)
 		if !ok || n < -1 || n > r.MaxArrayLen {
 			return Value{}, protoErr("invalid multibulk length")
 		}
-		if n == -1 {
+		if n == -1 && t == Array {
 			return Value{Type: t, Null: true}, nil
+		}
+		if n < 0 {
+			return Value{}, protoErr("invalid multibulk length")
+		}
+		if t == Map {
+			if n > r.MaxArrayLen/2 {
+				return Value{}, protoErr("invalid multibulk length")
+			}
+			n *= 2
 		}
 		elems := make([]Value, 0, min(n, maxArrayPrealloc))
 		for i := int64(0); i < n; i++ {

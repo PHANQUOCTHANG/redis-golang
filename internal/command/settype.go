@@ -62,8 +62,17 @@ func deleteIfEmptySet(c *Ctx, key []byte, s *sets) {
 	}
 }
 
+// replyMembers sends members as an array.
 func replyMembers(c *Ctx, members []string) {
 	c.Reply.ArrayHeader(len(members))
+	for _, m := range members {
+		c.Reply.BulkString(m)
+	}
+}
+
+// replySet sends members as a set (an array in RESP2).
+func replySet(c *Ctx, members []string) {
+	c.Reply.SetHeader(len(members))
 	for _, m := range members {
 		c.Reply.BulkString(m)
 	}
@@ -117,10 +126,10 @@ func smembers(c *Ctx, args [][]byte) {
 		return
 	}
 	if s == nil {
-		c.Reply.ArrayHeader(0)
+		c.Reply.SetHeader(0)
 		return
 	}
-	replyMembers(c, s.Members())
+	replySet(c, s.Members())
 }
 
 func boolInt(b bool) int64 {
@@ -196,17 +205,17 @@ func spop(c *Ctx, args [][]byte) {
 		return
 	}
 	if s == nil || count == 0 {
-		c.Reply.ArrayHeader(0)
+		c.Reply.SetHeader(0)
 		return
 	}
 	if count >= int64(s.Len()) {
 		// Everything goes: reply with the whole set and drop the key.
-		replyMembers(c, s.Members())
+		replySet(c, s.Members())
 		c.DB.Delete(args[1], c.Now)
 		c.Propagate(bulk("DEL"), args[1])
 		return
 	}
-	c.Reply.ArrayHeader(int(count))
+	c.Reply.SetHeader(int(count))
 	srem := make([][]byte, 0, 2+count)
 	srem = append(srem, bulk("SREM"), args[1])
 	for range count {
@@ -342,7 +351,7 @@ func setOpHandler(op setOp, store bool) Handler {
 		}
 
 		if !store {
-			replyMembers(c, result)
+			replySet(c, result)
 			return
 		}
 		if len(result) == 0 {

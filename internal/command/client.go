@@ -9,6 +9,9 @@ type Client struct {
 	Name string
 	// DB is the index of the selected database (SELECT).
 	DB int
+	// Authenticated: the client may run commands. Without requirepass
+	// every client is.
+	Authenticated bool
 
 	// Reply collects the replies of the batch being executed. The executor
 	// hands its bytes to the connection after the batch.
@@ -138,5 +141,5 @@ func (t *Transaction) Reset() {
 
 // NewClient returns the state for a freshly accepted connection.
 func NewClient(id uint64) *Client {
-	return &Client{ID: id}
+	return &Client{ID: id, Authenticated: true, Reply: resp.Writer{Proto: 2}}
 }

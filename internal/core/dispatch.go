@@ -34,7 +34,7 @@ func (s *Server) call(c *command.Client, args [][]byte) {
 		s.reject(c, msg)
 		return
 	}
-	if c.Sub.Count() > 0 && !allowedWhileSubscribed(cmd) {
+	if !allowedWhileSubscribed(c, cmd) {
 		s.reject(c, pubsubContextError(cmd))
 		return
 	}
