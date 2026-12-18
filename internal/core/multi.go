@@ -1,6 +1,8 @@
 package core
 
 import (
+	"strings"
+
 	"github.com/PHANQUOCTHANG/redis-golang/internal/command"
 )
 
@@ -104,9 +106,10 @@ func (s *Server) runQueued(c *command.Client) {
 	c.Tx.Reset()
 }
 
-// abortExec answers EXEC refused as a whole (a write transaction while
-// writes are refused): the transaction is discarded.
+// abortExec answers an EXEC refused before it runs (wrong arity, a write
+// transaction while writes are refused): the transaction is discarded.
+// Redis quotes the reason without its generic ERR code.
 func (s *Server) abortExec(c *command.Client, msg string) {
 	c.Tx.Reset()
-	c.Reply.Error("EXECABORT Transaction discarded because of: " + msg)
+	c.Reply.Error("EXECABORT Transaction discarded because of: " + strings.TrimPrefix(msg, "ERR "))
 }
