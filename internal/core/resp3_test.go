@@ -34,7 +34,7 @@ func TestRESP3Replies(t *testing.T) {
 		{"INCRBYFLOAT f 1.5", `"1.5"`},
 		{"ZPOPMIN z", `["m" ,1.5]`},
 		{"ZPOPMAX z 1", `[["n" ,3]]`},
-		{"PUBSUB NUMSUB a", `%["a" :0]`},
+		{"PUBSUB NUMSUB a", `["a" :0]`},
 	} {
 		if got := c.do(strings.Fields(tc.cmd)...); got != tc.want {
 			t.Errorf("%s = %s, want %s", tc.cmd, got, tc.want)
