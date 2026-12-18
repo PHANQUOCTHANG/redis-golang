@@ -215,8 +215,9 @@ func (s *Server) pubsubChannels(c *command.Ctx, args [][]byte) {
 }
 
 // PUBSUB NUMSUB [channel ...]: channel, subscriber count, for each one.
+// A flat array even in RESP3, as in Redis 7.4.
 func (s *Server) pubsubNumsub(c *command.Ctx, args [][]byte) {
-	c.Reply.MapHeader(len(args) - 2)
+	c.Reply.ArrayHeader(2 * (len(args) - 2))
 	for _, ch := range args[2:] {
 		c.Reply.Bulk(ch)
 		c.Reply.Integer(int64(len(s.pubsub.channels[string(ch)])))

@@ -38,7 +38,8 @@ func init() {
 		"HELLO 3 AUTH default x SETNAME", "~any HELLO 3 AUTH default anything SETNAME app",
 		"HELLO 4", "~any HELLO 2", "~any HELLO 3", "RESET", "GET missing", "RESET x",
 		"MULTI", "RESET", "EXEC",
-		"COMMAND DOCS", "~any HELLO 3", "COMMAND DOCS", "RESET",
+		// Command docs are not modelled: only an unknown name matches.
+		"COMMAND DOCS nosuch", "~any HELLO 3", "COMMAND DOCS nosuch", "RESET",
 	)
 }
 
