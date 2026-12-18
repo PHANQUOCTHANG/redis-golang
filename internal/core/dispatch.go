@@ -13,6 +13,10 @@ const errLoading = "LOADING Redis is loading the dataset in memory"
 // context, loading, then MULTI queuing. AUTH and replica checks are added by later phases.
 func (s *Server) call(c *command.Client, args [][]byte) {
 	cmd, errMsg := s.registry.Resolve(args)
+	c.LastActive = time.Now().UnixMilli()
+	if cmd != nil {
+		c.LastCmd = cmd.FullName()
+	}
 	if cmd == nil {
 		if c.Tx.Active && equalFold(args[0], "exec") {
 			s.abortExec(c, errMsg) // EXEC with arguments
@@ -50,13 +54,19 @@ func (s *Server) call(c *command.Client, args [][]byte) {
 		s.reject(c, errLoading)
 		return
 	}
-	switch {
-	case s.queues(c, cmd):
+	if s.queues(c, cmd) {
 		s.queue(c, cmd, args)
-	case cmd == s.execCmd:
+		return
+	}
+	start := time.Now()
+	if cmd == s.execCmd {
 		s.execTransaction(c)
-	default:
+		s.stats.commands++
+	} else {
 		s.exec(c, cmd, args)
+	}
+	s.slowlogPush(c, cmd, args, time.Since(start))
+	if cmd != s.execCmd {
 		s.afterCommand(c, cmd, args)
 	}
 }
@@ -80,5 +90,8 @@ func (s *Server) exec(c *command.Client, cmd *command.Command, args [][]byte) {
 	// check inside it.
 	x.Now = time.Now().UnixMilli()
 	command.Call(x, cmd, args, s.emit)
+	if s.load == nil {
+		s.stats.commands++ // after it ran, as Redis: INFO does not count itself
+	}
 	x.Client = nil
 }

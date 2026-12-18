@@ -18,6 +18,8 @@ func (s *Server) serverCron() {
 	// Eviction that ran out of time in a command goes on here, even if no
 	// command comes.
 	s.performEvictions()
+	s.stats.sampleOps(time.Now())
+	s.trackPeakMemory()
 	s.checkSavePoints(time.Now())
 	s.checkAutoRewrite()
 	s.startScheduledJobs()

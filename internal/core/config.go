@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"slices"
 	"strconv"
@@ -89,6 +90,21 @@ func configParams() []*configParam {
 		intParam("auto-aof-rewrite-percentage", func(c *Config) *int { return &c.AutoAOFRewritePercentage }, 0, 1<<31-1, true),
 		memoryParam("auto-aof-rewrite-min-size", func(c *Config) *int64 { return &c.AutoAOFRewriteMinSize }, true, nil),
 		{name: "client-output-buffer-limit", get: formatOutputLimits, set: parseOutputLimits},
+
+		{name: "slowlog-log-slower-than", get: func(c *Config) string { return strconv.FormatInt(c.SlowlogLogSlowerThan, 10) },
+			set: func(c *Config, v string) error {
+				n, err := strconv.ParseInt(v, 10, 64)
+				if err != nil {
+					return errors.New("argument couldn't be parsed into an integer")
+				}
+				if n < -1 {
+					return errors.New("argument must be between -1 and 9223372036854775807 inclusive")
+				}
+				c.SlowlogLogSlowerThan = n
+				return nil
+			}, mutable: true},
+		withApply(intParam("slowlog-max-len", func(c *Config) *int { return &c.SlowlogMaxLen }, 0, math.MaxInt, true),
+			func(s *Server) { s.trimSlowlog() }),
 
 		memoryParam("maxmemory", func(c *Config) *int64 { return &c.MaxMemory }, true, memory),
 		{name: "maxmemory-policy", get: func(c *Config) string { return c.MaxMemoryPolicy.String() }, set: func(c *Config, v string) error {

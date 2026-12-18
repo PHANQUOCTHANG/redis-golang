@@ -11,8 +11,12 @@ import (
 func (s *Server) registerConfigCommands() {
 	admin := command.FlagAdmin | command.FlagNoScript | command.FlagLoading | command.FlagStale
 	s.registry.Register(&command.Command{Name: "config", Arity: -2, Subcommands: map[string]*command.Command{
-		"get":  {Name: "get", Arity: -3, Flags: admin, Handler: s.configGet},
-		"set":  {Name: "set", Arity: -4, Flags: admin, Handler: s.configSet},
+		"get": {Name: "get", Arity: -3, Flags: admin, Handler: s.configGet},
+		"set": {Name: "set", Arity: -4, Flags: admin, Handler: s.configSet},
+		"resetstat": {Name: "resetstat", Arity: 2, Flags: admin, Handler: func(c *command.Ctx, _ [][]byte) {
+			s.resetStats()
+			c.Reply.OK()
+		}},
 		"help": {Name: "help", Arity: 2, Flags: command.FlagLoading | command.FlagStale, Handler: configHelp},
 	}})
 }
@@ -88,6 +92,8 @@ func configHelp(c *command.Ctx, _ [][]byte) {
 		"    Return parameters matching the glob-like <pattern> and their values.",
 		"SET <directive> <value>",
 		"    Set the configuration <directive> to <value>.",
+		"RESETSTAT",
+		"    Reset statistics reported by the INFO command.",
 		"HELP",
 		"    Print this help.",
 	}

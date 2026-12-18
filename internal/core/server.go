@@ -74,6 +74,12 @@ type Config struct {
 	AutoAOFRewritePercentage int
 	AutoAOFRewriteMinSize    int64
 
+	// SlowlogLogSlowerThan is the execution time in microseconds from
+	// which a command enters the slowlog (negative: none, 0: all);
+	// SlowlogMaxLen is how many entries it keeps.
+	SlowlogLogSlowerThan int64
+	SlowlogMaxLen        int
+
 	// Memory.
 
 	// MaxMemory is the limit of the dataset's estimated size in bytes
@@ -118,6 +124,9 @@ func DefaultConfig() Config {
 		StopWritesOnBgsaveError:  true,
 		AutoAOFRewritePercentage: 100,
 		AutoAOFRewriteMinSize:    64 << 20,
+
+		SlowlogLogSlowerThan: 10000,
+		SlowlogMaxLen:        128,
 
 		MaxMemorySamples: 5,
 		MaxMemoryPolicy:  db.NoEviction,
@@ -169,9 +178,12 @@ type Server struct {
 	bgDone           chan bgResult
 	ps               persistState
 	rewriteScheduled bool
-	aofRewriteOK     bool
+	aofRewriteFailed bool // the last AOF rewrite failed (INFO)
 	// testBGJob, if set, runs at the start of a background job's goroutine.
 	testBGJob func()
+
+	stats   serverStats
+	slowlog slowlog
 
 	shutdownReq chan shutdownRequest
 	// tasks runs functions on the executor for other goroutines (tests).
@@ -211,6 +223,7 @@ func New(cfg Config, log *slog.Logger) *Server {
 		blocking:    newBlockingState(),
 		loadClient:  command.NewClient(0),
 		bgDone:      make(chan bgResult, 1),
+		stats:       newServerStats(),
 		shutdownReq: make(chan shutdownRequest),
 		tasks:       make(chan func()),
 		ps:          persistState{lastSave: time.Now().Unix(), lastBgsaveOK: true},
@@ -232,6 +245,8 @@ func New(cfg Config, log *slog.Logger) *Server {
 	s.registerPubSubCommands()
 	s.registerConnectionCommands()
 	s.registerConfigCommands()
+	s.registerInfoCommand()
+	s.registerSlowlogCommand()
 	s.ctx.Authenticate = s.authenticate
 	return s
 }
@@ -411,6 +426,10 @@ func (s *Server) handle(ev network.Event) {
 	case network.EventOpen:
 		c := command.NewClient(ev.Conn.ID())
 		c.Authenticated = s.cfg.RequirePass == ""
+		c.Addr = ev.Conn.RemoteAddr().String()
+		c.Created = time.Now().UnixMilli()
+		c.LastActive = c.Created
+		s.stats.connections++
 		s.clients[ev.Conn] = c
 		s.connOf[c] = ev.Conn
 
