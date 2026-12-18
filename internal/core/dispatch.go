@@ -49,6 +49,7 @@ func (s *Server) call(c *command.Client, args [][]byte) {
 		s.execTransaction(c)
 	default:
 		s.exec(c, cmd, args)
+		s.afterCommand(c, cmd, args)
 	}
 }
 
