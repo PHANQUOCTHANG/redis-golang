@@ -163,10 +163,10 @@ func ObjectFromSnapshot(t Type, str []byte, v any) *Object {
 // Restore puts a loaded key in the database, replacing any value, with its
 // expire time (-1: none). Loading uses it; it does not count as a change.
 func (d *DB) Restore(key string, o *Object, expire int64) {
-	d.dict.Set(key, o)
-	if expire >= 0 {
-		d.expires.Set(key, expire)
-	} else {
-		d.expires.Delete([]byte(key))
+	d.store(key, o)
+	if expire < 0 {
+		d.dropTTL([]byte(key))
+	} else if d.expires.Set(key, expire) {
+		d.used += ttlOverhead(key)
 	}
 }

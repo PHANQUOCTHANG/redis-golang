@@ -27,6 +27,9 @@ func New() *ZSet {
 // Len returns the number of members.
 func (z *ZSet) Len() int { return z.dict.Len() }
 
+// Buckets is the bucket count of the member index, for memory estimates.
+func (z *ZSet) Buckets() int { return z.dict.Buckets() }
+
 // List is the ordered index, for walking ranges. Callers must not change
 // it: add and remove members through the ZSet.
 func (z *ZSet) List() *skiplist.List { return z.zsl }

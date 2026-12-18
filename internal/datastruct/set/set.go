@@ -29,6 +29,9 @@ func New(n int) *Set {
 // Len returns the number of members.
 func (s *Set) Len() int { return len(s.members) }
 
+// Buckets is the bucket count of the member index, for memory estimates.
+func (s *Set) Buckets() int { return s.index.Buckets() }
+
 // Has reports whether m is a member.
 func (s *Set) Has(m []byte) bool {
 	_, ok := s.index.Get(m)

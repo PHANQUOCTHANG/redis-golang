@@ -79,6 +79,9 @@ func New() *List { return &List{} }
 // Len returns the number of elements.
 func (l *List) Len() int { return l.length }
 
+// Nodes returns the number of chunks, for memory estimates.
+func (l *List) Nodes() int { return l.nodes }
+
 // PushFront adds v at the head.
 func (l *List) PushFront(v []byte) {
 	h := l.head

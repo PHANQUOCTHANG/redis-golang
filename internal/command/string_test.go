@@ -3,6 +3,7 @@ package command
 import (
 	"testing"
 
+	"github.com/PHANQUOCTHANG/redis-golang/internal/datastruct/quicklist"
 	"github.com/PHANQUOCTHANG/redis-golang/internal/db"
 )
 
@@ -11,7 +12,7 @@ import (
 func TestStringCommandsRejectOtherTypes(t *testing.T) {
 	r := Builtin()
 	c := newTestCtx(1)
-	c.DB.SetKey([]byte("lst"), &db.Object{Type: db.TypeList}, false, testNow)
+	c.DB.SetKey([]byte("lst"), db.NewList(quicklist.New()), false, testNow)
 
 	for _, args := range [][]string{
 		{"GET", "lst"}, {"STRLEN", "lst"}, {"APPEND", "lst", "x"}, {"INCR", "lst"}, {"DECRBY", "lst", "1"},

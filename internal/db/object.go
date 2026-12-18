@@ -37,14 +37,17 @@ func (t Type) String() string {
 
 // Object is a value in the keyspace.
 type Object struct {
-	Type Type
 	// Value is []byte for strings, *quicklist.List for lists,
 	// *dict.Dict[[]byte] for hashes, *set.Set for sets, *zset.ZSet for
 	// sorted sets.
 	Value any
+	// mem is the estimated size the database counted for this value (see
+	// memory.go).
+	mem int64
 	// LRU is the last access time in seconds (24-bit wrap-around clock,
 	// as in Redis), used by OBJECT IDLETIME and LRU eviction (phase 5).
-	LRU uint32
+	LRU  uint32
+	Type Type
 }
 
 // lruClockMask keeps the LRU clock to 24 bits like Redis' LRU_CLOCK.
