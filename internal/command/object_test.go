@@ -61,7 +61,7 @@ func TestObjectIdletimeAndFreq(t *testing.T) {
 	if got := run(t, r, c, "OBJECT", "FREQ", "f"); got != ":5" {
 		t.Fatalf("FREQ of a new key = %s", got)
 	}
-	if got := run(t, r, c, "OBJECT", "IDLETIME", "f"); !strings.HasPrefix(got, "-ERR An LRU maxmemory policy is not selected") {
+	if got := run(t, r, c, "OBJECT", "IDLETIME", "f"); !strings.HasPrefix(got, "-ERR An LFU maxmemory policy is selected, idle time not tracked") {
 		t.Fatalf("IDLETIME under LFU = %s", got)
 	}
 }

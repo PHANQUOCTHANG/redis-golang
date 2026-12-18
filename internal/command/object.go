@@ -87,7 +87,7 @@ func objectIdletime(c *Ctx, args [][]byte) {
 		return
 	}
 	if c.Keyspace.LFU {
-		c.Reply.Error("ERR An LRU maxmemory policy is not selected, access time not tracked." + policySwitchNote)
+		c.Reply.Error("ERR An LFU maxmemory policy is selected, idle time not tracked." + policySwitchNote)
 		return
 	}
 	c.Reply.Integer(db.IdleTime(o, c.Now) / 1000)
