@@ -21,13 +21,16 @@ func readManifest(t *testing.T, dir string) *aof.Manifest {
 	return m
 }
 
-// waitBase waits until the manifest's base has sequence number seq.
+// waitBase waits until a rewrite to base seq has finished. That takes two
+// manifest writes: the first names the new base and marks the replaced files
+// as history, the second drops them once they are deleted, so a manifest
+// that still lists history is not finished yet.
 func waitBase(t *testing.T, dir string, seq int64) *aof.Manifest {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		m, ok, _ := aof.ReadManifest(aof.Config{Dir: filepath.Join(dir, "appendonlydir"), Prefix: "appendonly.aof"})
-		if ok && m.Base != nil && m.Base.Seq >= seq {
+		if ok && m.Base != nil && m.Base.Seq >= seq && len(m.History) == 0 {
 			return m
 		}
 		if time.Now().After(deadline) {
