@@ -10,6 +10,7 @@ import (
 func TestTxPipelined(t *testing.T) {
 	t.Parallel()
 	rdb, k, l := client(t), key(t, "n"), key(t, "l")
+	rdb.Del(ctx, l) // the shared server outlives a run (-count)
 
 	var incr *redis.IntCmd
 	cmds, err := rdb.TxPipelined(ctx, func(p redis.Pipeliner) error {
