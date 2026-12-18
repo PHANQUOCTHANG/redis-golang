@@ -41,7 +41,7 @@ func selectDB(c *Ctx, args [][]byte) {
 
 // PING [message]
 func ping(c *Ctx, args [][]byte) {
-	if c.Sub.Count() > 0 && len(args) <= 2 {
+	if c.Sub.Count() > 0 && !c.Reply.RESP3() && len(args) <= 2 {
 		// A subscribed RESP2 connection only carries arrays.
 		c.Reply.ArrayHeader(2)
 		c.Reply.BulkString("pong")
@@ -76,32 +76,34 @@ func quit(c *Ctx, _ [][]byte) {
 
 // HELLO [protover [AUTH username password] [SETNAME clientname]]
 //
-// Only RESP2 is spoken until phase 4, so "HELLO 3" fails with NOPROTO, and
-// clients such as go-redis fall back to RESP2. With no requirepass the
-// "default" user accepts any password, as in Redis.
+// Switches the connection to RESP2 or RESP3, optionally authenticating
+// and naming it at the same time, and describes the server. go-redis
+// sends "HELLO 3 [AUTH ...]" on every new connection.
 func hello(c *Ctx, args [][]byte) {
 	next := 1
+	var ver int64
 	if len(args) >= 2 {
-		ver, err := strconv.ParseInt(string(args[1]), 10, 64)
+		var err error
+		ver, err = strconv.ParseInt(string(args[1]), 10, 64)
 		if err != nil {
 			c.Reply.Error("ERR Protocol version is not an integer or out of range")
 			return
 		}
-		if ver != 2 {
+		if ver < 2 || ver > 3 {
 			c.Reply.Error("NOPROTO unsupported protocol version")
 			return
 		}
 		next = 2
 	}
 
-	var user, name []byte
+	var user, pass, name []byte
 	var setName bool
 	for j := next; j < len(args); j++ {
 		more := len(args) - 1 - j
 		opt := string(args[j])
 		switch {
 		case strings.EqualFold(opt, "AUTH") && more >= 2:
-			user = args[j+1]
+			user, pass = args[j+1], args[j+2]
 			j += 2
 		case strings.EqualFold(opt, "SETNAME") && more >= 1:
 			name, setName = args[j+1], true
@@ -111,8 +113,17 @@ func hello(c *Ctx, args [][]byte) {
 			return
 		}
 	}
-	if user != nil && string(user) != "default" {
-		c.Reply.Error("WRONGPASS invalid username-password pair or user is disabled.")
+	if user != nil {
+		if !c.authenticate(user, pass) {
+			c.Reply.Error(ErrWrongPass)
+			return
+		}
+		c.Authenticated = true
+	}
+	if !c.Authenticated {
+		c.Reply.Error("NOAUTH HELLO must be called with the client already authenticated, " +
+			"otherwise the HELLO <proto> AUTH <user> <pass> option can be used to authenticate " +
+			"the client and select the RESP protocol version at the same time")
 		return
 	}
 	if setName {
@@ -122,15 +133,18 @@ func hello(c *Ctx, args [][]byte) {
 		}
 		c.Name = string(name)
 	}
+	if ver != 0 {
+		c.Reply.Proto = int(ver) // this reply already uses it
+	}
 
 	// A map in RESP3; in RESP2 a flat array of key/value pairs.
-	c.Reply.ArrayHeader(14)
+	c.Reply.MapHeader(7)
 	c.Reply.BulkString("server")
 	c.Reply.BulkString("redis")
 	c.Reply.BulkString("version")
 	c.Reply.BulkString(RedisVersion)
 	c.Reply.BulkString("proto")
-	c.Reply.Integer(2)
+	c.Reply.Integer(int64(c.Reply.Proto))
 	c.Reply.BulkString("id")
 	c.Reply.Integer(int64(c.ID))
 	c.Reply.BulkString("mode")
@@ -139,6 +153,19 @@ func hello(c *Ctx, args [][]byte) {
 	c.Reply.BulkString("master")
 	c.Reply.BulkString("modules")
 	c.Reply.ArrayHeader(0)
+}
+
+// ErrWrongPass is the reply to failed authentication.
+const ErrWrongPass = "WRONGPASS invalid username-password pair or user is disabled."
+
+// authenticate checks a username and password with the executor's
+// Authenticate; without one, as with no requirepass in Redis, the
+// "default" user accepts any password.
+func (c *Ctx) authenticate(user, pass []byte) bool {
+	if c.Authenticate != nil {
+		return c.Authenticate(user, pass)
+	}
+	return string(user) == "default"
 }
 
 // validClientName: printable ASCII without spaces, as Redis requires.

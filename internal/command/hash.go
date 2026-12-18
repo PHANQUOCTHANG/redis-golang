@@ -194,11 +194,11 @@ func hgetallHandler(fields, values bool) Handler {
 		if !ok {
 			return
 		}
-		n := h.Len()
 		if fields && values {
-			n *= 2
+			c.Reply.MapHeader(h.Len())
+		} else {
+			c.Reply.ArrayHeader(h.Len())
 		}
-		c.Reply.ArrayHeader(n)
 		h.ForEach(func(f string, v []byte) bool {
 			if fields {
 				c.Reply.BulkString(f)

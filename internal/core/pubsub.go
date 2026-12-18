@@ -52,8 +52,12 @@ func (s *Server) registerPubSubCommands() {
 }
 
 // allowedWhileSubscribed: in RESP2 a subscribed connection only carries
-// Pub/Sub messages, so it may only send these commands.
-func allowedWhileSubscribed(cmd *command.Command) bool {
+// Pub/Sub messages, so it may only send these commands. RESP3 tells
+// messages (pushes) from replies, so there any command is allowed.
+func allowedWhileSubscribed(c *command.Client, cmd *command.Command) bool {
+	if c.Sub.Count() == 0 || c.Reply.RESP3() {
+		return true
+	}
 	switch cmd.FullName() {
 	case "subscribe", "unsubscribe", "psubscribe", "punsubscribe", "ssubscribe", "sunsubscribe",
 		"ping", "quit", "reset":
@@ -159,8 +163,9 @@ func replySubscription(c *command.Client, kind string, name []byte) {
 	c.Reply.Integer(int64(c.Sub.Count()))
 }
 
-// pushHeader starts an out-of-band message (an array in RESP2).
-func pushHeader(c *command.Client, n int) { c.Reply.ArrayHeader(n) }
+// pushHeader starts an out-of-band message: a RESP3 push, an array in
+// RESP2.
+func pushHeader(c *command.Client, n int) { c.Reply.PushHeader(n) }
 
 // PUBLISH channel message: the reply is the number of deliveries.
 func (s *Server) publishCommand(c *command.Ctx, args [][]byte) {

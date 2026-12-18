@@ -122,7 +122,8 @@ func TestBlockingTimeout(t *testing.T) {
 		if got != tc.want {
 			t.Fatalf("%v = %s, want %s", tc.args, got, tc.want)
 		}
-		if elapsed < 100*time.Millisecond || elapsed > 2*time.Second {
+		// The deadline counts from the command's time, read in whole ms.
+		if elapsed < 95*time.Millisecond || elapsed > 2*time.Second {
 			t.Fatalf("%v returned after %v, want about 100ms", tc.args, elapsed)
 		}
 	}

@@ -225,12 +225,12 @@ func TestQuitStopsPipeline(t *testing.T) {
 // The handshake real clients send on connect.
 func TestClientHandshake(t *testing.T) {
 	c := dial(t, startServer(t, nil))
-	// go-redis v9: HELLO 3 fails, so it falls back to RESP2.
-	if got := c.do("HELLO", "3"); got != "-NOPROTO unsupported protocol version" {
+	// go-redis v9: HELLO 3, then everything in RESP3.
+	if got := c.do("HELLO", "3"); !strings.HasPrefix(got, `%["server" "redis"`) || !strings.Contains(got, `"proto" :3`) {
 		t.Fatalf("HELLO 3 = %s", got)
 	}
-	// redis-cli 7: COMMAND DOCS for its hints.
-	if got := c.do("COMMAND", "DOCS"); got != "[]" {
+	// redis-cli 7: COMMAND DOCS for its hints (a map in RESP3).
+	if got := c.do("COMMAND", "DOCS"); got != "%[]" {
 		t.Fatalf("COMMAND DOCS = %s", got)
 	}
 	if got := c.do("PING"); got != "+PONG" {
