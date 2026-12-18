@@ -2,6 +2,9 @@ package core
 
 import (
 	"bytes"
+	"math"
+	"os"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"testing"
@@ -190,5 +193,30 @@ func TestEvictedKeysStayDeletedAfterAOFRestart(t *testing.T) {
 	}
 	if strings.Count(before, "\n") < 20 {
 		t.Fatalf("almost nothing left:\n%s", before)
+	}
+}
+
+func TestGoMemoryLimitFollowsMaxMemory(t *testing.T) {
+	if os.Getenv("GOMEMLIMIT") != "" {
+		t.Skip("GOMEMLIMIT set by the user wins")
+	}
+	before := debug.SetMemoryLimit(-1)
+	t.Cleanup(func() { debug.SetMemoryLimit(before) })
+
+	s := startServer(t, func(c *Config) { c.GoMemoryLimit = true; c.MaxMemory = 100 << 20 })
+	if got, want := debug.SetMemoryLimit(-1), int64(125<<20+goMemoryHeadroom); got != want {
+		t.Fatalf("limit = %d, want %d", got, want)
+	}
+	c := dial(t, s)
+	c.do("CONFIG", "SET", "maxmemory", "0")
+	if got := debug.SetMemoryLimit(-1); got != math.MaxInt64 {
+		t.Fatalf("limit without maxmemory = %d", got)
+	}
+	// Without GoMemoryLimit (tests, embedding) the process limit is not
+	// touched.
+	debug.SetMemoryLimit(before)
+	startServer(t, func(c *Config) { c.MaxMemory = 1 << 20 })
+	if got := debug.SetMemoryLimit(-1); got != before {
+		t.Fatalf("limit changed to %d", got)
 	}
 }

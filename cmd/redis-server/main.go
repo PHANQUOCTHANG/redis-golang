@@ -39,6 +39,7 @@ func main() {
 		}
 	}
 	cfg := core.DefaultConfig()
+	cfg.GoMemoryLimit = true // this process is the server
 	cfg.Save, _ = core.ParseSaveParams(defaultSave)
 	if err := core.LoadConfig(&cfg, os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "*** FATAL CONFIG FILE ERROR ***")

@@ -102,6 +102,11 @@ type Config struct {
 	// saturates, and how many minutes without access cost it one.
 	LFULogFactor int
 	LFUDecayTime int
+	// GoMemoryLimit lets the server set the Go runtime's soft memory
+	// limit from maxmemory (see applyGoMemoryLimit). The limit is global
+	// to the process, so only a server that owns it sets this
+	// (cmd/redis-server); tests run many servers in one process.
+	GoMemoryLimit bool
 }
 
 // DefaultConfig: port 6380 so a real Redis can keep 6379; bound to loopback
