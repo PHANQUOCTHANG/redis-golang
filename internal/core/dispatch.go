@@ -9,8 +9,8 @@ import (
 const errLoading = "LOADING Redis is loading the dataset in memory"
 
 // call runs one command for client c, in the order Redis' processCommand
-// checks things: lookup and arity, loading, persistence errors, then MULTI
-// queuing. AUTH, OOM and replica checks are added by later phases.
+// checks things: lookup and arity, persistence errors, the Pub/Sub
+// context, loading, then MULTI queuing. AUTH, OOM and replica checks are added by later phases.
 func (s *Server) call(c *command.Client, args [][]byte) {
 	cmd, errMsg := s.registry.Resolve(args)
 	if cmd == nil {
@@ -19,10 +19,6 @@ func (s *Server) call(c *command.Client, args [][]byte) {
 			return
 		}
 		s.reject(c, errMsg)
-		return
-	}
-	if s.load != nil && cmd.Flags&command.FlagLoading == 0 {
-		s.reject(c, errLoading)
 		return
 	}
 	flags := cmd.Flags
@@ -36,6 +32,14 @@ func (s *Server) call(c *command.Client, args [][]byte) {
 			return
 		}
 		s.reject(c, msg)
+		return
+	}
+	if c.Sub.Count() > 0 && !allowedWhileSubscribed(cmd) {
+		s.reject(c, pubsubContextError(cmd))
+		return
+	}
+	if s.load != nil && cmd.Flags&command.FlagLoading == 0 {
+		s.reject(c, errLoading)
 		return
 	}
 	switch {

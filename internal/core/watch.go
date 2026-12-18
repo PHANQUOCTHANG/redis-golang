@@ -146,6 +146,9 @@ func (s *Server) watchFailed(c *command.Client) bool {
 func (s *Server) freeClient(c *command.Client) {
 	s.unwatchAll(c)
 	c.Tx.Reset()
+	s.unsubscribe(c, nil, false, false)
+	s.unsubscribe(c, nil, true, false)
+	delete(s.connOf, c)
 }
 
 // statsWatchedKeys counts the keys watched by at least one client.

@@ -103,6 +103,10 @@ type Server struct {
 	propBatching bool
 	// watched maps each watched key to the clients watching it.
 	watched map[watchKey][]*command.Client
+	pubsub  pubsub
+	// connOf finds the connection of a client, to hand it replies that
+	// are not answers to its own commands (Pub/Sub messages).
+	connOf map[*command.Client]*network.Conn
 
 	ln      *network.Listener
 	events  chan network.Event
@@ -159,6 +163,7 @@ func New(cfg Config, log *slog.Logger) *Server {
 		events:      make(chan network.Event, 1024),
 		clients:     make(map[*network.Conn]*command.Client),
 		watched:     make(map[watchKey][]*command.Client),
+		connOf:      make(map[*command.Client]*network.Conn),
 		loadClient:  command.NewClient(0),
 		bgDone:      make(chan bgResult, 1),
 		shutdownReq: make(chan shutdownRequest),
@@ -177,6 +182,7 @@ func New(cfg Config, log *slog.Logger) *Server {
 	s.registerCommands()
 	s.registerTransactionCommands()
 	s.registerWatchCommands()
+	s.registerPubSubCommands()
 	return s
 }
 
@@ -329,7 +335,9 @@ func (s *Server) drainEvents() {
 func (s *Server) handle(ev network.Event) {
 	switch ev.Kind {
 	case network.EventOpen:
-		s.clients[ev.Conn] = command.NewClient(ev.Conn.ID())
+		c := command.NewClient(ev.Conn.ID())
+		s.clients[ev.Conn] = c
+		s.connOf[c] = ev.Conn
 
 	case network.EventClose:
 		c := s.clients[ev.Conn]
@@ -390,6 +398,21 @@ func (s *Server) beforeSleep() {
 		s.pending[i] = pendingReply{}
 	}
 	s.pending = s.pending[:0]
+}
+
+// replyLater puts c in the list of replies handed out at the end of the
+// loop iteration, for output that is not the reply to one of its own
+// commands (a Pub/Sub message).
+func (s *Server) replyLater(c *command.Client) {
+	if c.ReplyPending {
+		return
+	}
+	conn := s.connOf[c]
+	if conn == nil {
+		return
+	}
+	c.ReplyPending = true
+	s.pending = append(s.pending, pendingReply{conn: conn, c: c})
 }
 
 // replyBufKeep: a reply buffer that grew past this is released after use.
