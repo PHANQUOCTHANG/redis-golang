@@ -29,7 +29,7 @@ func (s *Server) registerTransactionCommands() {
 	// other commands, which a handler cannot do.
 	s.execCmd = &command.Command{Name: "exec", Arity: 1, Flags: command.FlagNoScript | command.FlagLoading | command.FlagStale,
 		Handler: func(*command.Ctx, [][]byte) { panic("EXEC runs in the dispatcher") }}
-	s.discardCmd = &command.Command{Name: "discard", Arity: 1, Flags: flags, Handler: discardCommand}
+	s.discardCmd = &command.Command{Name: "discard", Arity: 1, Flags: flags, Handler: s.discardCommand}
 	s.registry.Register(s.multiCmd)
 	s.registry.Register(s.execCmd)
 	s.registry.Register(s.discardCmd)
@@ -46,13 +46,19 @@ func multiCommand(c *command.Ctx, _ [][]byte) {
 }
 
 // DISCARD
-func discardCommand(c *command.Ctx, _ [][]byte) {
+func (s *Server) discardCommand(c *command.Ctx, _ [][]byte) {
 	if !c.Tx.Active {
 		c.Reply.Error(errDiscardMulti)
 		return
 	}
-	c.Tx.Reset()
+	s.discard(c.Client)
 	c.Reply.OK()
+}
+
+// discard leaves the transaction and drops the watched keys.
+func (s *Server) discard(c *command.Client) {
+	c.Tx.Reset()
+	s.unwatchAll(c)
 }
 
 // queues reports whether cmd is queued rather than run while c is in
@@ -82,10 +88,17 @@ func (s *Server) execTransaction(c *command.Client) {
 		return
 	}
 	if c.Tx.Aborted {
-		c.Tx.Reset()
+		s.discard(c)
 		c.Reply.Error(errExecAbort)
 		return
 	}
+	if s.watchFailed(c) {
+		s.discard(c)
+		c.Reply.NullArray()
+		return
+	}
+	// Our own writes below must not count as changes to what we watched.
+	s.unwatchAll(c)
 	c.Reply.ArrayHeader(len(c.Tx.Queue))
 	s.runQueued(c)
 }
@@ -110,6 +123,6 @@ func (s *Server) runQueued(c *command.Client) {
 // transaction while writes are refused): the transaction is discarded.
 // Redis quotes the reason without its generic ERR code.
 func (s *Server) abortExec(c *command.Client, msg string) {
-	c.Tx.Reset()
+	s.discard(c)
 	c.Reply.Error("EXECABORT Transaction discarded because of: " + strings.TrimPrefix(msg, "ERR "))
 }

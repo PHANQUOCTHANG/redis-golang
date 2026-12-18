@@ -24,6 +24,8 @@ type Client struct {
 
 	// Tx is the transaction state (MULTI ... EXEC).
 	Tx Transaction
+	// Watch is the optimistic lock state (WATCH), owned by the executor.
+	Watch WatchState
 
 	// DenyBlocking is set while a command must not block the client:
 	// inside EXEC, while the AOF is replayed. A blocking command then
@@ -43,6 +45,21 @@ type Transaction struct {
 	// Flags is the union of the queued commands' flags: EXEC of a
 	// transaction holding a write is refused like a write.
 	Flags Flags
+}
+
+// WatchState lists the keys a client watches. Dirty is set as soon as
+// one of them is modified: the next EXEC then fails.
+type WatchState struct {
+	Keys  []WatchedKey
+	Dirty bool
+}
+
+// WatchedKey is one watched key. Expired: the key was already logically
+// expired when WATCH ran, so its deletion is not a change.
+type WatchedKey struct {
+	DB      int
+	Key     string
+	Expired bool
 }
 
 // Queued is a command waiting in a transaction.

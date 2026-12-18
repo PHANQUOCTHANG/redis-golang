@@ -4,6 +4,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/PHANQUOCTHANG/redis-golang/internal/db"
 )
 
 // propRecorder runs commands like the executor does and records what they
@@ -17,7 +19,7 @@ type propRecorder struct {
 
 func newPropRecorder(t *testing.T) *propRecorder {
 	p := &propRecorder{t: t, reg: Builtin(), x: newTestCtx(1)}
-	p.x.Keyspace.OnExpire(func(db int, key []byte) { p.emit(db, [][]byte{[]byte("DEL"), key}) })
+	p.x.Keyspace.SetHooks(db.Hooks{Expired: func(dbID int, key []byte) { p.emit(dbID, [][]byte{[]byte("DEL"), key}) }})
 	return p
 }
 

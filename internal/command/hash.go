@@ -83,7 +83,7 @@ func hset(c *Ctx, args [][]byte) {
 			created++
 		}
 	}
-	c.Changed((len(args) - 2) / 2)
+	c.Changed(args[1], (len(args)-2)/2)
 	if equalFold(args[0], "hmset") {
 		c.Reply.OK()
 		return
@@ -102,7 +102,7 @@ func hsetnx(c *Ctx, args [][]byte) {
 		return
 	}
 	h.Set(string(args[2]), args[3])
-	c.Changed(1)
+	c.Changed(args[1], 1)
 	c.Reply.Integer(1)
 }
 
@@ -152,7 +152,7 @@ func hdel(c *Ctx, args [][]byte) {
 			deleted++
 		}
 	}
-	c.Changed(deleted)
+	c.Changed(args[1], deleted)
 	if h.Len() == 0 {
 		c.DB.Delete(args[1], c.Now)
 	}
@@ -236,7 +236,7 @@ func hincrby(c *Ctx, args [][]byte) {
 	}
 	cur += incr
 	h.Set(string(args[2]), strconv.AppendInt(nil, cur, 10))
-	c.Changed(1)
+	c.Changed(args[1], 1)
 	c.Reply.Integer(cur)
 }
 
@@ -269,7 +269,7 @@ func hincrbyfloat(c *Ctx, args [][]byte) {
 	}
 	s := formatLongDouble(sum)
 	h.Set(string(args[2]), s)
-	c.Changed(1)
+	c.Changed(args[1], 1)
 	c.Reply.Bulk(s)
 	c.Propagate(bulk("HSET"), args[1], args[2], s) // the result, as INCRBYFLOAT
 }

@@ -109,7 +109,7 @@ func pushHandler(front, onlyExisting bool) Handler {
 				l.PushBack(v)
 			}
 		}
-		c.Changed(len(args) - 2)
+		c.Changed(args[1], len(args)-2)
 		c.Reply.Integer(int64(l.Len()))
 	}
 }
@@ -153,7 +153,7 @@ func popHandler(front bool) Handler {
 		}
 		if !hasCount {
 			c.Reply.Bulk(pop(l, front))
-			c.Changed(1)
+			c.Changed(args[1], 1)
 			deleteIfEmpty(c, args[1], l)
 			return
 		}
@@ -162,7 +162,7 @@ func popHandler(front bool) Handler {
 		for range n {
 			c.Reply.Bulk(pop(l, front))
 		}
-		c.Changed(n)
+		c.Changed(args[1], n)
 		deleteIfEmpty(c, args[1], l)
 	}
 }
@@ -234,7 +234,7 @@ func lset(c *Ctx, args [][]byte) {
 		return
 	}
 	l.Set(p, args[3])
-	c.Changed(1)
+	c.Changed(args[1], 1)
 	c.Reply.OK()
 }
 
@@ -312,7 +312,7 @@ func ltrim(c *Ctx, args [][]byte) {
 	} else {
 		l.Trim(from, to)
 	}
-	c.Changed(before - l.Len())
+	c.Changed(args[1], before-l.Len())
 	deleteIfEmpty(c, args[1], l)
 	c.Reply.OK()
 }
@@ -341,7 +341,7 @@ func lrem(c *Ctx, args [][]byte) {
 		limit = int(min(-uint64(count), math.MaxInt)) // -MinInt64 does not fit an int64
 	}
 	removed := l.RemoveFunc(func(v []byte) bool { return bytes.Equal(v, elem) }, limit, count < 0)
-	c.Changed(removed)
+	c.Changed(args[1], removed)
 	deleteIfEmpty(c, args[1], l)
 	c.Reply.Integer(int64(removed))
 }
@@ -377,7 +377,7 @@ func linsert(c *Ctx, args [][]byte) {
 				i++
 			}
 			l.Insert(i, args[4])
-			c.Changed(1)
+			c.Changed(args[1], 1)
 			c.Reply.Integer(int64(l.Len()))
 			return
 		}
@@ -531,7 +531,8 @@ func moveGeneric(c *Ctx, srcKey, dstKey []byte, fromFront, toFront bool) {
 	} else {
 		dst.PushBack(v)
 	}
-	c.Changed(1)
+	c.Changed(dstKey, 1)
+	c.DB.Touch(srcKey)
 	deleteIfEmpty(c, srcKey, src)
 	c.Reply.Bulk(v)
 }
