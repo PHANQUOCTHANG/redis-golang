@@ -211,7 +211,12 @@ func unknownCommandError(args [][]byte) string {
 	return b.String()
 }
 
+// truncate caps s at n bytes, and at its first NUL byte: Redis formats
+// these messages with printf's %s.
 func truncate(s string, n int) string {
+	if i := strings.IndexByte(s, 0); i >= 0 {
+		s = s[:i]
+	}
 	if len(s) > n {
 		return s[:n]
 	}

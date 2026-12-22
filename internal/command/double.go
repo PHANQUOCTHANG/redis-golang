@@ -102,8 +102,9 @@ func isCSpace(c byte) bool {
 }
 
 // appendDouble formats f as Redis 7.4's d2string does: inf, -inf and nan
-// by name, an integral value in [-2^62, 2^62] as an integer (so -0 is
-// "0"), anything else with fpconv (see package fpconv).
+// by name, an integral value in [-2^62, 2^62] as an integer, anything else
+// with fpconv (see package fpconv). Only the reply to a write can hold -0:
+// a sorted set stores it as 0.
 func appendDouble(dst []byte, f float64) []byte {
 	switch {
 	case math.IsInf(f, 1):
@@ -112,6 +113,8 @@ func appendDouble(dst []byte, f float64) []byte {
 		return append(dst, "-inf"...)
 	case math.IsNaN(f):
 		return append(dst, "nan"...)
+	case f == 0 && math.Signbit(f):
+		return append(dst, "-0"...)
 	case f >= -(1<<62) && f <= 1<<62 && f == math.Trunc(f):
 		return strconv.AppendInt(dst, int64(f), 10)
 	}

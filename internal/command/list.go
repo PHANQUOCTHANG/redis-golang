@@ -312,7 +312,11 @@ func ltrim(c *Ctx, args [][]byte) {
 	} else {
 		l.Trim(from, to)
 	}
-	c.Changed(args[1], before-l.Len())
+	if removed := before - l.Len(); removed > 0 {
+		c.Changed(args[1], removed)
+	} else {
+		c.DB.Touch(args[1]) // Redis counts it as a change for WATCH even so
+	}
 	deleteIfEmpty(c, args[1], l)
 	c.Reply.OK()
 }
@@ -322,6 +326,10 @@ func ltrim(c *Ctx, args [][]byte) {
 func lrem(c *Ctx, args [][]byte) {
 	count, ok := parseLong(c, args[2])
 	if !ok {
+		return
+	}
+	if count == math.MinInt64 { // it has no opposite
+		c.Reply.Error(errLongRange)
 		return
 	}
 	l, ok := lookupList(c, args[1], true)
@@ -397,7 +405,7 @@ func lpos(c *Ctx, args [][]byte) {
 				return
 			}
 			if rank == math.MinInt64 {
-				c.Reply.Error("ERR value is out of range, value must between -9223372036854775807 and 9223372036854775807")
+				c.Reply.Error(errLongRange)
 				return
 			}
 			if rank == 0 {

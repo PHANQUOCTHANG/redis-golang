@@ -124,7 +124,7 @@ func TestParseDouble(t *testing.T) {
 
 func TestAppendDouble(t *testing.T) {
 	cases := map[float64]string{
-		0: "0", math.Copysign(0, -1): "0", 1: "1", -3: "-3", 1e17: "100000000000000000",
+		0: "0", math.Copysign(0, -1): "-0", 1: "1", -3: "-3", 1e17: "100000000000000000",
 		1 << 62: "4611686018427387904", 1e19: "1e+19", 0.1: "0.1", 1e-7: "1e-7",
 		math.Inf(1): "inf", math.Inf(-1): "-inf",
 	}
