@@ -91,18 +91,22 @@ func (d *DB) lookup(key []byte, now int64) *Object {
 }
 
 // expireIfNeeded deletes key if its time has passed (lazy expiration) and
-// reports whether it did. A key expires once now is past its expire time.
+// reports whether the key is gone. A key expires once now is past its
+// expire time. On a replica the key only looks deleted.
 //
 // The deletion is reported to the expire hook, which propagates it as a
 // DEL: a replayed AOF or a replica must not depend on its own clock.
 // While the dataset is loading nothing expires (see Keyspace.Loading).
 func (d *DB) expireIfNeeded(key []byte, now int64) bool {
-	if d.ks.Loading {
+	if d.ks.Loading || d.ks.Applying {
 		return false
 	}
 	when, ok := d.expires.Get(key)
 	if !ok || now <= when {
 		return false
+	}
+	if d.ks.Replica {
+		return true // hidden from readers; the master's DEL removes it
 	}
 	d.remove(key)
 	d.stats.ExpiredKeys++
@@ -122,7 +126,7 @@ func (d *DB) Stored(key []byte) bool {
 // IsExpired reports whether key has an expire time in the past, without
 // deleting it.
 func (d *DB) IsExpired(key []byte, now int64) bool {
-	if d.ks.Loading {
+	if d.ks.Loading || d.ks.Applying {
 		return false
 	}
 	when, ok := d.expires.Get(key)
@@ -261,12 +265,20 @@ func (d *DB) Flush() int {
 	return n
 }
 
+// replicaRandomTries: a replica does not delete the expired keys it meets,
+// so if every key is expired RandomKey would never end. After this many it
+// returns an expired one, as Redis does.
+const replicaRandomTries = 100
+
 // RandomKey returns a random live key. Expired keys met on the way are deleted.
 func (d *DB) RandomKey(now int64) (string, bool) {
-	for {
+	for try := 0; ; try++ {
 		k, _, ok := d.dict.Random()
 		if !ok {
 			return "", false
+		}
+		if d.ks.Replica && try == replicaRandomTries {
+			return k, true
 		}
 		if !d.expireIfNeeded([]byte(k), now) {
 			return k, true
@@ -312,6 +324,17 @@ type Keyspace struct {
 	// that wrote the file decided when keys expired (the DEL is in the file).
 	Loading bool
 
+	// Replica is set while this server replicates a master. Only the
+	// master decides when a key expires or is evicted: here an expired key
+	// is hidden from readers but stays until the master's DEL arrives, so
+	// the two datasets never differ because of their clocks.
+	Replica bool
+
+	// Applying is set while a command of the master's stream runs. The
+	// master found the key alive, so it is alive here too, whatever this
+	// server's clock says.
+	Applying bool
+
 	// LFU is set when the maxmemory policy is an LFU one: accesses then
 	// update a frequency counter instead of the last access time.
 	// LFULogFactor and LFUDecayTime tune the counter (see lru.go).
@@ -326,6 +349,10 @@ type Keyspace struct {
 	pool         evictionPool
 	randomCursor int // database where random eviction looks first
 }
+
+// ExpiresKeys reports whether this server decides expiration itself: not
+// while loading, nor on a replica.
+func (ks *Keyspace) ExpiresKeys() bool { return !ks.Loading && !ks.Replica }
 
 // NewKeyspace returns n empty databases (Redis' default is 16).
 func NewKeyspace(n int) *Keyspace {

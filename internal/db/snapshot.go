@@ -59,8 +59,8 @@ type Snapshot struct {
 	Keys int
 }
 
-// Snapshot copies the dataset. Keys whose time has passed are left out. It
-// runs on the executor and is O(number of elements).
+// Snapshot copies the dataset. Keys whose time has passed are left out,
+// except on a replica: its master may still use them. It runs on the executor and is O(number of elements).
 func (ks *Keyspace) Snapshot(now int64) *Snapshot {
 	snap := &Snapshot{}
 	for _, d := range ks.dbs {
@@ -73,7 +73,7 @@ func (ks *Keyspace) Snapshot(now int64) *Snapshot {
 			expire := int64(-1)
 			if hasTTL {
 				if when, ok := d.expires.GetString(k); ok {
-					if !ks.Loading && now > when {
+					if ks.ExpiresKeys() && now > when {
 						return true
 					}
 					expire = when

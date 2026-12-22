@@ -41,6 +41,15 @@ type Client struct {
 	// Sub holds the channels and patterns subscribed to (Pub/Sub).
 	Sub Subscriptions
 
+	// Replica is set once the connection is a replication link (PSYNC): it
+	// receives the replication stream, never replies.
+	Replica bool
+	// ReplicaPort is the port the replica listens on (REPLCONF).
+	ReplicaPort int
+	// ReplOffset is the replication offset after the client's last
+	// command: what WAIT waits for the replicas to acknowledge.
+	ReplOffset int64
+
 	// Block is set by a blocking command that found nothing to serve; the
 	// executor takes it and blocks the client (see Ctx.BlockOn).
 	Block *BlockRequest

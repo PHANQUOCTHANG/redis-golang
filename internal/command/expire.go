@@ -76,10 +76,10 @@ func expireCmd(ms, absolute bool) Handler {
 				return
 			}
 		}
-		// While loading, a time in the past is stored as is (Redis'
+		// While loading or on a replica, a time in the past is stored as is (Redis'
 		// checkAlreadyExpired): the key may still be used by the commands
 		// that follow in the file.
-		if when <= c.Now && !c.Keyspace.Loading {
+		if when <= c.Now && c.Keyspace.ExpiresKeys() {
 			c.DB.Delete(key, c.Now) // a time in the past deletes the key at once
 			c.Propagate(bulk("DEL"), key)
 		} else {

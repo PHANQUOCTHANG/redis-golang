@@ -271,7 +271,7 @@ func getex(c *Ctx, args [][]byte) {
 	}
 	c.Reply.Bulk(obj.Bytes())
 	switch {
-	case o.flags&optExpire != 0 && when <= c.Now && !c.Keyspace.Loading:
+	case o.flags&optExpire != 0 && when <= c.Now && c.Keyspace.ExpiresKeys():
 		c.DB.Delete(args[1], c.Now) // already expired: delete now
 		c.Propagate(bulk("DEL"), args[1])
 	case o.flags&optExpire != 0:
