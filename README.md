@@ -162,4 +162,5 @@ CI runs the race, compatibility, fuzz and crash tests on every pull request.
 - **Snapshots pause the server.** Go cannot `fork()`, so `BGSAVE` and `BGREWRITEAOF` first copy the keyspace in the executor. That took 244 ms for 1 million string keys. The file is then written in the background.
 - **`used_memory` is an estimate of the dataset.** It was within 3% of the live Go heap when measured, but it leaves out client buffers and garbage not yet collected, so the process uses more than `maxmemory`: 130 MiB for a 100 MB limit in the benchmark.
 - **No compact encodings.** Small hashes, sets, lists and sorted sets use the full structures, and `OBJECT ENCODING` says so.
+- **Normal clients have an output limit.** A client that leaves more than 256 MB of replies unread is disconnected by default; Redis sets no limit.
 - **`COMMAND DOCS` is empty**, and there is no `CONFIG REWRITE`.

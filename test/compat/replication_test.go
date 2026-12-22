@@ -2,6 +2,8 @@ package compat
 
 // The reference has no replica, so only what a lone master answers is
 // compared; internal/core tests the protocol between two servers.
+// client-output-buffer-limit is left out: this server deliberately bounds
+// normal clients too (core.DefaultConfig), where Redis does not.
 func init() {
 	add("replication commands",
 		"REPLICAOF NO ONE", "SLAVEOF no one", "REPLICAOF localhost abc", "REPLICAOF localhost", "ROLE x",
@@ -9,7 +11,6 @@ func init() {
 		"MULTI", "SET k v", "WAIT 1 0", "EXEC",
 		"REPLCONF listening-port x", "REPLCONF foo bar", "REPLCONF listening-port", "REPLCONF capa psync2",
 		"~pairs CONFIG GET masterauth repl-timeout repl-ping-replica-period repl-backlog-size replicaof",
-		"~pairs CONFIG GET client-output-buffer-limit",
 		"MULTI", "PSYNC ? -1", "EXEC",
 	)
 }
