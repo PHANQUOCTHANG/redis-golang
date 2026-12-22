@@ -29,6 +29,8 @@ type loading struct {
 	start    time.Time
 	commands int64
 	keys     int64
+	// sync is set when the snapshot comes from the master.
+	sync *syncPayload
 }
 
 // loadSource is one file to load (an AOF incr file now; a snapshot later).
@@ -128,7 +130,12 @@ func (s *Server) abortLoading(err error) {
 	for _, src := range s.load.sources {
 		src.close()
 	}
+	sync := s.load.sync
 	s.load = nil
+	if sync != nil {
+		s.syncLoadFailed(sync, err)
+		return
+	}
 	s.fatal(err)
 }
 
@@ -141,6 +148,10 @@ func (s *Server) finishLoading() {
 	s.ps.dirtyAtLastSave = 0
 	s.log.Info("dataset loaded", "keys", l.keys, "commands", l.commands,
 		"seconds", fmt.Sprintf("%.3f", time.Since(l.start).Seconds()))
+	if l.sync != nil {
+		s.syncLoaded(l.sync)
+		return
+	}
 	if !s.cfg.AppendOnly {
 		return
 	}
@@ -230,16 +241,26 @@ func (a *aofSource) close() {
 	}
 }
 
-// replay executes one command read from the AOF through the fake client.
-// Its reply is dropped; nothing is propagated (the keyspace is loading).
+// replay executes one command read from the AOF through the fake client;
+// nothing is propagated (the keyspace is loading).
+func (s *Server) replay(args [][]byte) error {
+	if err := s.replayOn(s.loadClient, args); err != nil {
+		return err
+	}
+	s.loadClient.Reply.Reset(replyBufKeep)
+	s.load.commands++
+	return nil
+}
+
+// replayOn executes one command of a propagated stream (the AOF, or the
+// master's stream) as client c. The caller drops the reply.
 // A transaction (MULTI ... EXEC) is queued and run at EXEC, so an
 // unfinished one at the end of the file changes nothing.
-func (s *Server) replay(args [][]byte) error {
+func (s *Server) replayOn(c *command.Client, args [][]byte) error {
 	cmd, errMsg := s.registry.Resolve(args)
 	if cmd == nil {
 		return errors.New(errMsg)
 	}
-	c := s.loadClient
 	switch {
 	case cmd == s.multiCmd:
 		if c.Tx.Active {
@@ -256,8 +277,6 @@ func (s *Server) replay(args [][]byte) error {
 	default:
 		s.exec(c, cmd, args)
 	}
-	c.Reply.Reset(replyBufKeep)
-	s.load.commands++
 	return nil
 }
 
@@ -291,6 +310,7 @@ func (s *Server) flushAOF() bool {
 // closePersistence flushes and closes the AOF. Called once the executor
 // has stopped.
 func (s *Server) closePersistence() error {
+	s.stopReplication()
 	s.stopBackgroundJob()
 	if s.load != nil {
 		for _, src := range s.load.sources {

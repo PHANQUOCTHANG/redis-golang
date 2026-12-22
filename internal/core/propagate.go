@@ -4,7 +4,7 @@ import "github.com/PHANQUOCTHANG/redis-golang/internal/propagate"
 
 // Propagation: every change to the dataset leaves the executor as one
 // ordered stream of deterministic commands (see command.Call), fed to each
-// destination: the AOF now, replicas in phase 6. Each destination encodes
+// destination: the AOF and the replicas. Each destination encodes
 // the stream with its own propagate.Stream, which inserts SELECT when the
 // database changes.
 

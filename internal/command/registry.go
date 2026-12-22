@@ -28,6 +28,7 @@ const (
 	FlagFast                       // O(1) or O(log N); never blocks for long
 	FlagBlocking                   // may block the client (BLPOP ...)
 	FlagNoAuth                     // allowed before the client authenticated
+	FlagNoMulti                    // refused inside MULTI
 )
 
 var flagNames = []struct {
@@ -37,7 +38,7 @@ var flagNames = []struct {
 	{FlagWrite, "write"}, {FlagReadOnly, "readonly"}, {FlagDenyOOM, "denyoom"},
 	{FlagAdmin, "admin"}, {FlagPubSub, "pubsub"}, {FlagNoScript, "noscript"},
 	{FlagLoading, "loading"}, {FlagStale, "stale"}, {FlagFast, "fast"},
-	{FlagBlocking, "blocking"}, {FlagNoAuth, "no_auth"},
+	{FlagBlocking, "blocking"}, {FlagNoAuth, "no_auth"}, {FlagNoMulti, "no_multi"},
 }
 
 // Names returns the flag names as COMMAND INFO prints them.

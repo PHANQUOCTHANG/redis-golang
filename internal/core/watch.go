@@ -150,6 +150,7 @@ func (s *Server) freeClient(c *command.Client) {
 	s.unsubscribe(c, nil, false, false)
 	s.unsubscribe(c, nil, true, false)
 	s.freeBlocked(c)
+	s.freeReplica(c)
 	delete(s.connOf, c)
 }
 

@@ -35,6 +35,9 @@ func (s *Stream) Feed(db int, argv [][]byte) {
 // file, a new replica, after a full resynchronization.
 func (s *Stream) ResetDB() { s.lastDB = 0 }
 
+// LastDB is the database of the last command, -1 if unknown.
+func (s *Stream) LastDB() int { return s.lastDB - 1 }
+
 // AppendCommand appends argv as a RESP array of bulk strings.
 func AppendCommand(dst []byte, argv [][]byte) []byte {
 	dst = appendHeader(dst, '*', len(argv))

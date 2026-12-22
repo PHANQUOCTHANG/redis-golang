@@ -1,6 +1,9 @@
 package core
 
 import (
+	"math"
+	"os"
+	"runtime/debug"
 	"time"
 
 	"github.com/PHANQUOCTHANG/redis-golang/internal/command"
@@ -13,7 +16,7 @@ import (
 // policy with no key having a TTL.
 //
 // An evicted key is deleted exactly like an expired one: a DEL goes to the
-// AOF (and to replicas, later), so replaying the AOF never brings it back,
+// AOF and to the replicas, so replaying the AOF never brings it back,
 // and clients watching it fail their EXEC.
 
 const errOOM = "OOM command not allowed when used memory > 'maxmemory'."
@@ -34,7 +37,29 @@ func (s *Server) applyMemoryConfig() {
 	s.keyspace.LFU = lfu
 	s.keyspace.LFULogFactor = s.cfg.LFULogFactor
 	s.keyspace.LFUDecayTime = s.cfg.LFUDecayTime
+	s.applyGoMemoryLimit()
 }
+
+// maxmemory bounds the dataset's estimated size, which tracks the live
+// heap. But Go's garbage collector lets the heap grow to twice the live
+// data before collecting (GOGC=100), so under eviction the process took
+// about 2x maxmemory (docs/BENCHMARK.md, F5.8). A soft memory limit makes
+// the collector run earlier as the heap nears it: the process then stays
+// close to maxmemory, for some more GC CPU. The headroom covers what is not
+// in the estimate (client buffers, the runtime). A GOMEMLIMIT set by the
+// user wins.
+func (s *Server) applyGoMemoryLimit() {
+	if !s.cfg.GoMemoryLimit || os.Getenv("GOMEMLIMIT") != "" {
+		return
+	}
+	limit := int64(math.MaxInt64) // the runtime's "no limit"
+	if m := s.cfg.MaxMemory; m > 0 {
+		limit = m + m/4 + goMemoryHeadroom
+	}
+	debug.SetMemoryLimit(limit)
+}
+
+const goMemoryHeadroom = 16 << 20
 
 // overMaxMemory reports whether the dataset is over maxmemory.
 func (s *Server) overMaxMemory() bool {
@@ -49,9 +74,10 @@ const (
 	evictFail                       // still over and nothing left to evict
 )
 
-// performEvictions evicts keys until the dataset fits in maxmemory.
+// performEvictions evicts keys until the dataset fits in maxmemory. A
+// replica never does (replica-ignore-maxmemory): its master decides.
 func (s *Server) performEvictions() evictResult {
-	if s.load != nil || !s.overMaxMemory() {
+	if s.load != nil || s.isReplica() || !s.overMaxMemory() {
 		return evictOK
 	}
 	now := time.Now()

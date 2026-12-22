@@ -14,6 +14,8 @@ type serverStats struct {
 	commands    int64  // total_commands_processed
 	rejected    int64  // rejected_connections (maxclients)
 	peakMemory  int64  // used_memory_peak
+	// Resynchronizations served to replicas (sync_full ...).
+	syncFull, syncPartialOK, syncPartialErr int64
 
 	// instantaneous_ops_per_sec: commands per second over the last
 	// opsSamples cron periods, as Redis' trackInstantaneousMetric.
@@ -57,6 +59,7 @@ func (st *serverStats) opsPerSec() int64 {
 func (s *Server) resetStats() {
 	st := &s.stats
 	st.connections, st.commands, st.rejected = 0, 0, 0
+	st.syncFull, st.syncPartialOK, st.syncPartialErr = 0, 0, 0
 	st.peakMemory = s.keyspace.UsedMemory()
 	st.opsSamples = [opsSampleCount]float64{}
 	st.lastCmds = 0

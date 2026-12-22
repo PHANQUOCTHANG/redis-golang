@@ -215,8 +215,10 @@ type rdbSource struct {
 	// file, false for the base of an AOF, whose incr files may still use
 	// those keys (as Redis' RDBFLAGS_AOF_PREAMBLE).
 	skipExpired bool
-	f           *os.File
-	dec         *rdb.Decoder
+	// temporary: delete the file once loaded (a master's snapshot).
+	temporary bool
+	f         *os.File
+	dec       *rdb.Decoder
 }
 
 func (r *rdbSource) step(s *Server, deadline time.Time) (bool, error) {
@@ -259,6 +261,9 @@ func (r *rdbSource) close() {
 	if r.f != nil {
 		r.f.Close()
 		r.f, r.dec = nil, nil
+	}
+	if r.temporary {
+		os.Remove(r.path)
 	}
 }
 

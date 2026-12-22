@@ -95,6 +95,7 @@ func (s *Server) unblock(c *command.Client) *blockedClient {
 		return nil
 	}
 	delete(s.blocking.clients, c)
+	delete(s.repl.waiters, c)
 	for _, k := range b.keys {
 		q := s.blocking.byKey[k]
 		for i, o := range q {
@@ -173,6 +174,7 @@ func (s *Server) keyCanServe(k watchKey) bool {
 func (s *Server) serveBlocked(c *command.Client) {
 	b := s.unblock(c)
 	s.exec(c, b.cmd, b.args)
+	c.ReplOffset = s.repl.offset
 	if c.Block != nil {
 		c.Block.Deadline = b.deadline
 		s.afterCommand(c, b.cmd, b.args)

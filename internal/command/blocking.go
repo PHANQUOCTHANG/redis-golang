@@ -43,6 +43,26 @@ var (
 	ldMaxInt64 = newLongDouble().SetInt64(math.MaxInt64)
 )
 
+// ParseTimeoutMs parses a timeout in integer milliseconds (WAIT) into an
+// absolute deadline in unix ms, 0 for none, replying with Redis' error on
+// failure.
+func ParseTimeoutMs(c *Ctx, b []byte) (int64, bool) {
+	ms, ok := ParseInt(b)
+	switch {
+	case !ok:
+		c.Reply.Error("ERR timeout is not an integer or out of range")
+	case ms < 0:
+		c.Reply.Error("ERR timeout is negative")
+	case ms == 0:
+		return 0, true
+	case ms > math.MaxInt64-c.Now:
+		c.Reply.Error("ERR timeout is out of range")
+	default:
+		return c.Now + ms, true
+	}
+	return 0, false
+}
+
 // parseBlockTimeout parses a timeout in seconds (a float) into an
 // absolute deadline in unix ms, 0 for none, replying with Redis' error
 // on failure (getTimeoutFromObjectOrReply).

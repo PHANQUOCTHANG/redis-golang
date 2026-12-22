@@ -129,7 +129,7 @@ Cột **Bài toán khó** là thứ cần hiểu sâu và là chất liệu đ�
 | F5.5 | INFO + SLOWLOG | Các section `server, clients, memory, persistence, stats, replication, keyspace`; `SLOWLOG GET/LEN/RESET` | Đúng định dạng `key:value\r\n` để công cụ giám sát đọc được | Test parse INFO | 4 | W13 | ☑ | §4.14 |
 | F5.6 | Quản lý client | `CLIENT LIST/ID/SETNAME/GETNAME/KILL`, `maxclients`, `timeout` client idle | Đóng kết nối an toàn từ executor | Integration test | 4 | W13 | ☑ | §4.14 |
 | F5.7 | Bảo mật | `requirepass`, `AUTH`, mặc định bind `127.0.0.1` (đã có từ F4.6: `requirepass` trong config, `HELLO AUTH` và lệnh `AUTH`; còn lại: chặn `NOAUTH`, cờ dòng lệnh) | `NOAUTH` chặn mọi lệnh **trừ** `AUTH/HELLO/QUIT/RESET` | Integration test | 3 | W13 | ☑ | §4.2, §4.14 |
-| F5.8 | Test eviction | Kịch bản ghi liên tục có giới hạn bộ nhớ | — | Kết quả ghi vào `BENCHMARK.md` | 2 | W13 | ☐ | §7 |
+| F5.8 | Test eviction | Kịch bản ghi liên tục có giới hạn bộ nhớ | — | Kết quả ghi vào `BENCHMARK.md` | 2 | W13 | ☑ | §7 |
 
 **M3 (14/03/2027): ĐIỂM DỪNG AN TOÀN.** Viết README và cập nhật CV ngay tại đây, dù có làm tiếp P6 hay không.
 
@@ -137,14 +137,14 @@ Cột **Bài toán khó** là thứ cần hiểu sâu và là chất liệu đ�
 
 | ID | Feature | Nghiệp vụ chính | Bài toán khó | Kiểm chứng (DoD) | Giờ | Tuần | TT | Tham chiếu |
 |---|---|---|---|---|---|---|---|---|
-| F6.1 | Vai trò master/replica | `REPLICAOF host port`, `REPLICAOF NO ONE`, `ROLE`, replica chỉ đọc (`READONLY`) | Chuyển vai trò lúc đang chạy | Integration test | 3 | W14 | ☐ | §4.13 |
-| F6.2 | Handshake | `PING` → `AUTH` → `REPLCONF listening-port` → `REPLCONF capa psync2` → `PSYNC` | State machine phía replica, tự kết nối lại khi rớt | Test handshake | 6 | W14 | ☐ | §4.13 |
-| F6.3 | Full resync | `+FULLRESYNC <replid> <offset>`, gửi RDB dạng `$len` (**không có CRLF cuối**) | Đệm các lệnh ghi phát sinh trong lúc gửi RDB; replica xoá dữ liệu cũ rồi nạp | 1 triệu key, replica khớp 100% | 8 | W14–W15 | ☐ | §4.13 |
-| F6.4 | Stream lệnh | Master đẩy liên tục các lệnh đã propagate; theo dõi offset | Replica áp dụng lệnh mà không trả reply | Test checksum dataset | 4 | W15 | ☐ | §4.13 |
-| F6.5 | Backlog + partial resync | Ring buffer có offset toàn cục (mặc định 1MB), `replid`; `+CONTINUE` | Xác định offset có còn nằm trong backlog | Ngắt mạng 5s → `+CONTINUE`, không full sync lại | 6 | W15 | ☐ | §4.13 |
-| F6.6 | ACK + WAIT | `REPLCONF ACK` mỗi giây, `REPLCONF GETACK *` khi có client đang `WAIT`, `WAIT numreplicas timeout`, `INFO replication` | `WAIT` chặn client giống blocking command; không phải chờ ACK định kỳ | Integration test: `WAIT` trả về nhanh, không mất cả giây | 6 | W16 | ☐ | §4.13 |
-| F6.7 | Hết hạn + eviction trên replica | Replica không tự xoá key khi hết hạn hay eviction (`replica-ignore-maxmemory`), chỉ xoá khi nhận `DEL` từ master; khi đọc key hết hạn vẫn trả nil | Nhất quán logic giữa hai phía | Test: replica có `maxmemory` nhỏ hơn vẫn khớp master | 3 | W16 | ☐ | §4.5, §4.6 |
-| F6.8 | Test cụm | 1 master + 2 replica | — | DoD giai đoạn 6 trong PLAN.md | 5 | W16 | ☐ | §5 |
+| F6.1 | Vai trò master/replica | `REPLICAOF host port`, `REPLICAOF NO ONE`, `ROLE`, replica chỉ đọc (`READONLY`) | Chuyển vai trò lúc đang chạy | Integration test | 3 | W14 | ◐ | §4.13 |
+| F6.2 | Handshake | `PING` → `AUTH` → `REPLCONF listening-port` → `REPLCONF capa psync2` → `PSYNC` | State machine phía replica, tự kết nối lại khi rớt | Test handshake | 6 | W14 | ◐ | §4.13 |
+| F6.3 | Full resync | `+FULLRESYNC <replid> <offset>`, gửi RDB dạng `$len` (**không có CRLF cuối**) | Đệm các lệnh ghi phát sinh trong lúc gửi RDB; replica xoá dữ liệu cũ rồi nạp | 1 triệu key, replica khớp 100% | 8 | W14–W15 | ◐ | §4.13 |
+| F6.4 | Stream lệnh | Master đẩy liên tục các lệnh đã propagate; theo dõi offset | Replica áp dụng lệnh mà không trả reply | Test checksum dataset | 4 | W15 | ◐ | §4.13 |
+| F6.5 | Backlog + partial resync | Ring buffer có offset toàn cục (mặc định 1MB), `replid`; `+CONTINUE` | Xác định offset có còn nằm trong backlog | Ngắt mạng 5s → `+CONTINUE`, không full sync lại | 6 | W15 | ◐ | §4.13 |
+| F6.6 | ACK + WAIT | `REPLCONF ACK` mỗi giây, `REPLCONF GETACK *` khi có client đang `WAIT`, `WAIT numreplicas timeout`, `INFO replication` | `WAIT` chặn client giống blocking command; không phải chờ ACK định kỳ | Integration test: `WAIT` trả về nhanh, không mất cả giây | 6 | W16 | ◐ | §4.13 |
+| F6.7 | Hết hạn + eviction trên replica | Replica không tự xoá key khi hết hạn hay eviction (`replica-ignore-maxmemory`), chỉ xoá khi nhận `DEL` từ master; khi đọc key hết hạn vẫn trả nil | Nhất quán logic giữa hai phía | Test: replica có `maxmemory` nhỏ hơn vẫn khớp master | 3 | W16 | ◐ | §4.5, §4.6 |
+| F6.8 | Test cụm | 1 master + 2 replica | — | DoD giai đoạn 6 trong PLAN.md | 5 | W16 | ◐ | §5 |
 
 **M4 (04/04/2027):** replication chạy ổn định, có số liệu.
 

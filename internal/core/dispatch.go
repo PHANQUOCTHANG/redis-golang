@@ -13,8 +13,8 @@ const (
 
 // call runs one command for client c, in the order Redis' processCommand
 // checks things: lookup and arity, authentication, maxmemory, persistence
-// errors, the Pub/Sub context, loading, then MULTI queuing. Replica checks
-// come with replication.
+// errors, the read-only replica, the Pub/Sub context, loading, then MULTI
+// queuing.
 func (s *Server) call(c *command.Client, args [][]byte) {
 	cmd, errMsg := s.registry.Resolve(args)
 	c.LastActive = time.Now().UnixMilli()
@@ -60,12 +60,24 @@ func (s *Server) call(c *command.Client, args [][]byte) {
 		s.reject(c, msg)
 		return
 	}
+	if s.isReplica() && flags&command.FlagWrite != 0 {
+		if cmd == s.execCmd && c.Tx.Active {
+			s.abortExec(c, errReadOnly)
+			return
+		}
+		s.reject(c, errReadOnly)
+		return
+	}
 	if !allowedWhileSubscribed(c, cmd) {
 		s.reject(c, pubsubContextError(cmd))
 		return
 	}
 	if s.load != nil && cmd.Flags&command.FlagLoading == 0 {
 		s.reject(c, errLoading)
+		return
+	}
+	if c.Tx.Active && cmd.Flags&command.FlagNoMulti != 0 {
+		s.reject(c, errNoMulti)
 		return
 	}
 	if s.queues(c, cmd) {
@@ -80,6 +92,7 @@ func (s *Server) call(c *command.Client, args [][]byte) {
 		s.exec(c, cmd, args)
 	}
 	s.slowlogPush(c, cmd, args, time.Since(start))
+	c.ReplOffset = s.repl.offset
 	if cmd != s.execCmd {
 		s.afterCommand(c, cmd, args)
 	}

@@ -112,3 +112,53 @@ Bản đầu tiên mất 762 ms và 2 triệu lần cấp phát cho 1M key (tạ
 | `everysec` | 30 | 77 655 | **0** | 8 |
 
 `everysec` không mất gì vì kill -9 chỉ giết tiến trình, **page cache của kernel vẫn còn**. Muốn thấy khác biệt giữa `always` và `everysec` phải mô phỏng mất điện (tắt VM), việc này crash test không làm. CI chạy job `crash` với `always` 100 vòng và `everysec` 20 vòng.
+
+## F5.8: Ghi liên tục dưới giới hạn bộ nhớ (18/12/2026)
+
+**Cách chạy** (script: [scripts/bench_eviction.sh](../scripts/bench_eviction.sh)): `sh scripts/bench_eviction.sh`. Server Go và Redis 7.4 chạy trong container Linux, cùng mạng Docker, không bật AOF/RDB.
+
+### Ghi liên tục: `maxmemory 100mb`, `allkeys-lru`
+
+`redis-benchmark`: 50 client, 1 000 000 lệnh `SET` giá trị 100 byte trên **5 000 000 key ngẫu nhiên** (`-r`), không pipeline. Không giới hạn thì dữ liệu lên ~160–210 MB, nên với 100 MB server phải đuổi key liên tục. 3 vòng, lấy **trung vị**. "RAM container" là số `docker stats` báo sau khi chạy xong. Hàng "đã sửa" chỉ đo lại thông lượng và RAM (3 vòng, trung vị).
+
+| Server | Giới hạn | SET/s | p99 (ms) | `used_memory` | Key còn lại | Key bị đuổi | RAM container |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Go | không | 39 502 | 2.79 | 208.5 MB | 906 518 | 0 | 256 MiB |
+| Redis 7.4 | không | 76 417 | 1.59 | 161.1 MB | 906 397 | 0 | 170 MiB |
+| Go (bản đầu) | 100 MB | 33 551 | 3.28 | **100.0 MB** | 433 893 | 498 667 | **212 MiB** |
+| Go (đã sửa) | 100 MB | 36 789 | 3.06 | — | — | — | **130 MiB** |
+| Redis 7.4 | 100 MB | 73 768 | 1.52 | 98.9 MB | 559 792 | 360 784 | 103 MiB |
+
+- **Giới hạn được giữ đúng**: `used_memory` của bản Go dừng đúng ở 100 MB suốt quá trình ghi, không lệnh nào bị lỗi (`allkeys-lru` luôn có key để đuổi). Test tự động cùng kịch bản (nhỏ hơn) chạy trong CI: `TestContinuousWritesUnderMaxMemory`.
+- **Chi phí của việc đuổi key nhỏ**: bật giới hạn chỉ làm Go chậm đi ~7% (39.5k → 36.8k SET/s), Redis ~3%. Lấy mẫu 5 key + pool 16 phần tử là O(1) cho mỗi key bị đuổi.
+- **Mỗi key tốn nhiều byte hơn Redis**: cùng 100 MB, Go giữ 433 893 key (~242 byte/key) còn Redis giữ 559 792 key (~187 byte/key). Ước lượng của Go phản ánh **heap Go thật** (đã kiểm chứng sai số < 3% trong `TestMemoryEstimateMatchesHeap`), mà object Go (header string, entry của map, con trỏ) to hơn `robj`/`sds` của Redis.
+- **Phát hiện và sửa: RAM thật gấp đôi `maxmemory`.** Bản đầu giữ dữ liệu ở 100 MB nhưng tiến trình chiếm **212 MiB**. Lý do: GC của Go mặc định (`GOGC=100`) để heap phình tới ~2 lần dữ liệu sống rồi mới dọn, nên key đã bị đuổi vẫn nằm trong heap chờ GC. Sửa: khi có `maxmemory`, server đặt **giới hạn bộ nhớ mềm của Go runtime** (`debug.SetMemoryLimit`) = `maxmemory × 1.25 + 16 MB`, cập nhật khi `CONFIG SET maxmemory`; người dùng tự đặt `GOMEMLIMIT` thì giữ nguyên của họ. GC chạy sớm hơn khi heap gần giới hạn: RAM còn **130 MiB**, thông lượng không đổi (chênh lệch nằm trong nhiễu). Chỉ binary `redis-server` bật cơ chế này, vì giới hạn là của cả tiến trình còn test chạy nhiều server trong một tiến trình.
+- Thông lượng ghi chỉ bằng ~50% Redis ở kịch bản này (thấp hơn mức 74% ở test SET của giai đoạn 3) vì dữ liệu lớn: map tăng kích thước và GC phải quét heap cả trăm MB.
+
+### Chất lượng đuổi key: `redis-cli --lru-test`
+
+`redis-cli --lru-test 1000000` (công cụ có sẵn của Redis) vừa ghi vừa đọc key chọn theo **phân phối lũy thừa** (một ít key rất nóng, phần lớn hiếm khi dùng), in tỉ lệ hit mỗi giây. Chạy 40 giây, lấy trung bình **10 giây cuối** (đã ổn định). Giới hạn 20 MB để bộ nhớ đầy nhanh.
+
+| Chính sách | Go, 20 MB (148k key) | Redis, 20 MB (248k key) | Go, 34 MB (246k key) |
+|---|---:|---:|---:|
+| `allkeys-lru` | 52.6% | 77.5% | **77.4%** |
+| `allkeys-lfu` | 58.3% | 79.9% | — |
+| `allkeys-random` | 47.8% | 69.8% | **69.7%** |
+
+- Cùng 20 MB, Go hit ít hơn vì **chứa được ít key hơn** (148k so với 248k: giá trị chỉ 5 byte nên chi phí cố định của mỗi key chiếm phần lớn).
+- Cho Go 34 MB để chứa **cùng số key** như Redis thì tỉ lệ hit **bằng Redis** (77.4% so với 77.5%; random 69.7% so với 69.8%): thuật toán lấy mẫu + eviction pool cho kết quả như của Redis. Khoảng cách còn lại hoàn toàn do kích thước mỗi key.
+- LRU/LFU hơn random 8–10 điểm phần trăm: giữ lại key nóng đúng là điều chúng được thiết kế để làm.
+
+## Giai đoạn 6: Replication (22/12/2026)
+
+**Cách chạy:** `go test ./internal/core -run 'Million|TestWait' -v`. Master, replica và client nằm trong **cùng một tiến trình trên Windows** (loopback), đo một lần. Vì vậy đây là mức độ lớn để tham khảo, không phải số so sánh với Redis.
+
+| Kịch bản | Thời gian |
+|---|---:|
+| Ghi 1 000 000 key vào master, replica nhận qua stream và khớp 100% | 7.9 s |
+| Full resync 1 000 000 key cho replica mới, tới khi khớp 100% | 5.1 s |
+| `SET` + `WAIT 2` (hai replica xác nhận), trung bình | 0.34 ms |
+
+- "Khớp 100%" là so toàn bộ dữ liệu (`Digest`: mọi database, key, TTL, giá trị), không chỉ `DBSIZE`.
+- `WAIT` nhanh vì master gửi `REPLCONF GETACK *` ngay khi có client chờ. Nếu chỉ dựa vào ACK định kỳ thì phải chờ tới 1 giây.
+- Ngắt mạng 5 giây trong lúc ghi liên tục (`TestClusterSurvivesAFiveSecondCut`): replica nối lại bằng `+CONTINUE`, không full sync lại.

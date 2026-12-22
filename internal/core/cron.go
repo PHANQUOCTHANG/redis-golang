@@ -12,13 +12,16 @@ func (s *Server) serverCron() {
 	now := time.Now().UnixMilli()
 	// Redis gives active expiration 25% of the cron period.
 	budget := time.Second / time.Duration(s.cfg.Hz) / 4
-	s.keyspace.ActiveExpireCycle(now, budget)
+	if !s.isReplica() { // the master sends the DELs
+		s.keyspace.ActiveExpireCycle(now, budget)
+	}
 	// Redis' activerehashing: 1ms per cron for resizes in progress.
 	s.keyspace.Rehash(time.Millisecond)
 	// Eviction that ran out of time in a command goes on here, even if no
 	// command comes.
 	s.performEvictions()
 	s.closeIdleClients(now)
+	s.replicationCron(time.Now())
 	s.stats.sampleOps(time.Now())
 	s.trackPeakMemory()
 	s.checkSavePoints(time.Now())
