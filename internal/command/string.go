@@ -504,7 +504,8 @@ func setrange(c *Ctx, args [][]byte) {
 		}
 		return
 	}
-	if offset+int64(len(val)) > MaxStringLen {
+	// Not offset+len(val) > MaxStringLen: the sum could overflow.
+	if offset > MaxStringLen-int64(len(val)) {
 		c.Reply.Error(ErrStringTooLarge)
 		return
 	}
