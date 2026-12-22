@@ -6,8 +6,9 @@ A Redis-compatible in-memory server written from scratch in Go, using only the s
 
 It is a learning project, not a replacement for Redis in production. The goal is to rebuild the parts that make Redis interesting (single-threaded execution, incremental rehashing, crash-safe persistence, approximated LRU/LFU eviction) and to check the result against a real Redis 7.4.
 
-- **144 commands** on strings, lists, hashes, sets and sorted sets, plus transactions, Pub/Sub and blocking operations
+- **150 commands** on strings, lists, hashes, sets and sorted sets, plus transactions, Pub/Sub and blocking operations
 - **Persistence**: append-only file with group commit and background rewrite, and point-in-time snapshots
+- **Replication**: read-only replicas with full and partial resynchronization, `WAIT` and manual failover
 - **Memory limit**: `maxmemory` with all eight Redis eviction policies
 - **Operations**: `redis.conf`, `CONFIG`, `INFO`, `SLOWLOG`, `CLIENT`, password authentication
 - **Tested against Redis**: CI sends the same command sequences to this server and to Redis 7.4 and compares the replies
@@ -57,6 +58,9 @@ go run ./cmd/redis-server --appendonly yes --appendfsync always
 # A 100 MB cache that evicts the least recently used keys, with no snapshots
 go run ./cmd/redis-server --maxmemory 100mb --maxmemory-policy allkeys-lru --save ""
 
+# A read-only replica of another server
+go run ./cmd/redis-server --port 6381 --replicaof "127.0.0.1 6380"
+
 # From a file
 go run ./cmd/redis-server /etc/redis.conf --port 7000
 ```
@@ -69,6 +73,7 @@ Only the directives below are known. Any other one stops the server at startup, 
 | Clients | `requirepass`\*, `maxclients`\*, `timeout`\*, `client-output-buffer-limit` |
 | Memory | `maxmemory`\*, `maxmemory-policy`\*, `maxmemory-samples`\*, `lfu-log-factor`\*, `lfu-decay-time`\* |
 | AOF | `appendonly`, `appendfsync`, `appendfilename`, `appenddirname`, `aof-load-truncated`, `auto-aof-rewrite-percentage`\*, `auto-aof-rewrite-min-size`\* |
+| Replication | `replicaof`, `masterauth`\*, `repl-backlog-size`\*, `repl-timeout`\*, `repl-ping-replica-period`\* |
 | Snapshots | `save`\*, `dbfilename`\*, `stop-writes-on-bgsave-error`\* |
 | Slow log | `slowlog-log-slower-than`\*, `slowlog-max-len`\* |
 
@@ -89,6 +94,7 @@ Only the directives below are known. Any other one stops the server at startup, 
 | Transactions | `DISCARD` `EXEC` `MULTI` `UNWATCH` `WATCH` |
 | Pub/Sub | `PSUBSCRIBE` `PUBLISH` `PUBSUB` (`CHANNELS` `NUMPAT` `NUMSUB`) `PUNSUBSCRIBE` `SUBSCRIBE` `UNSUBSCRIBE` |
 | Connection | `AUTH` `CLIENT` (`GETNAME` `ID` `INFO` `KILL` `LIST` `SETINFO` `SETNAME`) `ECHO` `HELLO` `PING` `QUIT` `RESET` `SELECT` |
+| Replication | `PSYNC` `REPLCONF` `REPLICAOF` `ROLE` `SLAVEOF` `WAIT` |
 | Server | `BGREWRITEAOF` `BGSAVE` `COMMAND` (`COUNT` `DOCS` `GETKEYS` `INFO`) `CONFIG` (`GET` `RESETSTAT` `SET`) `INFO` `LASTSAVE` `MEMORY` (`USAGE`) `SAVE` `SHUTDOWN` `SLOWLOG` (`GET` `LEN` `RESET`) |
 
 ## How it works
@@ -106,6 +112,7 @@ Only the directives below are known. Any other one stops the server at startup, 
 - **Own data structures.** The [hash table](internal/datastruct/dict/dict.go) rehashes incrementally and supports a stateless `SCAN` cursor. Sorted sets use a [skiplist](internal/datastruct/skiplist/skiplist.go) with spans, for ranks in O(log N). Lists are [linked blocks](internal/datastruct/quicklist/quicklist.go).
 - **Effects are logged, not commands.** `SPOP` is written to the AOF as the removal of the member it picked, and a relative expiry as an absolute time, so replaying the file always gives the same data.
 - **Group commit.** With `appendfsync always`, all commands of one loop turn share a single fsync, and their replies wait for it.
+- **Replication uses the same stream as the AOF.** The master keeps the end of it in a ring buffer, so a replica that loses its link for a moment receives only what it missed. Only the master expires and evicts keys, so clocks never make two copies differ.
 - **Eviction by sampling.** There is no global LRU list. The server samples a few keys, keeps the 16 best candidates in a pool and evicts the best one, as Redis does.
 
 | Package | Role |
@@ -117,6 +124,7 @@ Only the directives below are known. Any other one stops the server at startup, 
 | [`internal/db`](internal/db) | Keyspace, expiration, memory accounting, eviction |
 | [`internal/datastruct`](internal/datastruct) | dict, skiplist, quicklist, set, zset, glob |
 | [`internal/persistence`](internal/persistence) | AOF and snapshot files |
+| [`internal/replication`](internal/replication) | Replication backlog |
 
 ## Performance
 
@@ -148,8 +156,9 @@ CI runs the race, compatibility, fuzz and crash tests on every pull request.
 
 ## Differences from Redis
 
-- **Not implemented:** replication, Cluster, Sentinel, Lua scripts and functions, streams, bitmaps, HyperLogLog, geo commands, modules, ACL users (only `default` with `requirepass`), keyspace notifications, client-side caching, `SORT`, `COPY`, `MOVE`, `SWAPDB`. Replication is next on the [roadmap](docs/ROADMAP.md) (in Vietnamese).
-- **Snapshot files are not interchangeable.** They use this project's own format, so neither server can load the other's.
+- **Not implemented:** Cluster, Sentinel, Lua scripts and functions, streams, bitmaps, HyperLogLog, geo commands, modules, ACL users (only `default` with `requirepass`), keyspace notifications, client-side caching, `SORT`, `COPY`, `MOVE`, `SWAPDB`.
+- **Snapshot files are not interchangeable.** They use this project's own format, so neither server can load the other's, and a real Redis cannot replicate this server or the other way round.
+- **Replication is simpler.** A replica cannot have replicas of its own, `PUBLISH` does not reach replicas, a restarted replica always copies the whole dataset, and there is no automatic failover: `REPLICAOF NO ONE` promotes a replica by hand.
 - **Snapshots pause the server.** Go cannot `fork()`, so `BGSAVE` and `BGREWRITEAOF` first copy the keyspace in the executor. That took 244 ms for 1 million string keys. The file is then written in the background.
 - **`used_memory` is an estimate of the dataset.** It was within 3% of the live Go heap when measured, but it leaves out client buffers and garbage not yet collected, so the process uses more than `maxmemory`: 130 MiB for a 100 MB limit in the benchmark.
 - **No compact encodings.** Small hashes, sets, lists and sorted sets use the full structures, and `OBJECT ENCODING` says so.

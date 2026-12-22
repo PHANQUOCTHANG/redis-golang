@@ -148,3 +148,17 @@ Bản đầu tiên mất 762 ms và 2 triệu lần cấp phát cho 1M key (tạ
 - Cùng 20 MB, Go hit ít hơn vì **chứa được ít key hơn** (148k so với 248k: giá trị chỉ 5 byte nên chi phí cố định của mỗi key chiếm phần lớn).
 - Cho Go 34 MB để chứa **cùng số key** như Redis thì tỉ lệ hit **bằng Redis** (77.4% so với 77.5%; random 69.7% so với 69.8%): thuật toán lấy mẫu + eviction pool cho kết quả như của Redis. Khoảng cách còn lại hoàn toàn do kích thước mỗi key.
 - LRU/LFU hơn random 8–10 điểm phần trăm: giữ lại key nóng đúng là điều chúng được thiết kế để làm.
+
+## Giai đoạn 6: Replication (22/12/2026)
+
+**Cách chạy:** `go test ./internal/core -run 'Million|TestWait' -v`. Master, replica và client nằm trong **cùng một tiến trình trên Windows** (loopback), đo một lần. Vì vậy đây là mức độ lớn để tham khảo, không phải số so sánh với Redis.
+
+| Kịch bản | Thời gian |
+|---|---:|
+| Ghi 1 000 000 key vào master, replica nhận qua stream và khớp 100% | 7.9 s |
+| Full resync 1 000 000 key cho replica mới, tới khi khớp 100% | 5.1 s |
+| `SET` + `WAIT 2` (hai replica xác nhận), trung bình | 0.34 ms |
+
+- "Khớp 100%" là so toàn bộ dữ liệu (`Digest`: mọi database, key, TTL, giá trị), không chỉ `DBSIZE`.
+- `WAIT` nhanh vì master gửi `REPLCONF GETACK *` ngay khi có client chờ. Nếu chỉ dựa vào ACK định kỳ thì phải chờ tới 1 giây.
+- Ngắt mạng 5 giây trong lúc ghi liên tục (`TestClusterSurvivesAFiveSecondCut`): replica nối lại bằng `+CONTINUE`, không full sync lại.
