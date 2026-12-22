@@ -36,6 +36,8 @@ type Config struct {
 	// messages is disconnected instead of making the server hold them.
 	OutputLimitNormal network.OutputLimit
 	OutputLimitPubSub network.OutputLimit
+	// OutputLimitReplica bounds the stream waiting for a slow replica.
+	OutputLimitReplica network.OutputLimit
 	// Databases is the number of numbered databases (SELECT 0..n-1).
 	Databases int
 	// Hz is how many times per second the cron runs (active expiration ...).
@@ -50,6 +52,22 @@ type Config struct {
 	// Timeout closes the clients idle for that many seconds (timeout);
 	// 0: never.
 	Timeout int
+
+	// Replication.
+
+	// ReplicaOf is the master to replicate, "host port" (replicaof);
+	// empty: this server is a master. REPLICAOF changes it.
+	ReplicaOf string
+	// MasterAuth is the password sent to the master (masterauth).
+	MasterAuth string
+	// ReplBacklogSize is how much of the stream a master keeps for
+	// replicas that reconnect (repl-backlog-size).
+	ReplBacklogSize int64
+	// ReplTimeout is after how many silent seconds a replication link is
+	// dropped, on both sides (repl-timeout); the master sends a PING every
+	// ReplPingPeriod seconds (repl-ping-replica-period).
+	ReplTimeout    int
+	ReplPingPeriod int
 
 	// Persistence.
 
@@ -123,15 +141,22 @@ func DefaultConfig() Config {
 		OutputLimitNormal: network.OutputLimit{Class: "normal", Hard: 256 << 20},
 		// Redis' default: pubsub 32mb 8mb 60.
 		OutputLimitPubSub: network.OutputLimit{Class: "pubsub", Hard: 32 << 20, Soft: 8 << 20, SoftFor: 60 * time.Second},
-		Databases:         16,
-		Hz:                10,
-		MaxClients:        10000,
-		Dir:               ".",
-		AppendFilename:    "appendonly.aof",
-		AppendDirname:     "appendonlydir",
-		AppendFsync:       aof.FsyncEverySec,
-		AOFLoadTruncated:  true,
-		DBFilename:        "dump.rdb",
+		// Redis' default: slave 256mb 64mb 60.
+		OutputLimitReplica: network.OutputLimit{Class: "slave", Hard: 256 << 20, Soft: 64 << 20, SoftFor: 60 * time.Second},
+
+		ReplBacklogSize: 1 << 20,
+		ReplTimeout:     60,
+		ReplPingPeriod:  10,
+
+		Databases:        16,
+		Hz:               10,
+		MaxClients:       10000,
+		Dir:              ".",
+		AppendFilename:   "appendonly.aof",
+		AppendDirname:    "appendonlydir",
+		AppendFsync:      aof.FsyncEverySec,
+		AOFLoadTruncated: true,
+		DBFilename:       "dump.rdb",
 
 		StopWritesOnBgsaveError:  true,
 		AutoAOFRewritePercentage: 100,
@@ -196,6 +221,7 @@ type Server struct {
 
 	stats   serverStats
 	slowlog slowlog
+	repl    replState
 
 	shutdownReq chan shutdownRequest
 	// tasks runs functions on the executor for other goroutines (tests).
@@ -260,6 +286,8 @@ func New(cfg Config, log *slog.Logger) *Server {
 	s.registerInfoCommand()
 	s.registerSlowlogCommand()
 	s.registerClientCommand()
+	s.registerReplicationCommands()
+	s.initReplication()
 	s.ctx.Authenticate = s.authenticate
 	return s
 }
@@ -363,6 +391,8 @@ func (s *Server) run() {
 				req.reply <- s.prepareForShutdown(req.opts)
 			case fn := <-s.tasks:
 				fn()
+			case ev := <-s.repl.events:
+				s.handleLink(ev)
 			case <-s.stop:
 				return
 			default:
@@ -380,6 +410,10 @@ func (s *Server) run() {
 			s.serverCron()
 		case r := <-s.bgDone:
 			s.bgFinished(r)
+		case ev := <-s.repl.events:
+			s.handleLink(ev)
+		case r := <-s.repl.syncDone:
+			s.syncJobFinished(r)
 		case req := <-s.shutdownReq:
 			req.reply <- s.prepareForShutdown(req.opts)
 		case fn := <-s.tasks:
@@ -498,8 +532,9 @@ func (s *Server) runCommands(c *command.Client, cmds [][][]byte, protoErr error)
 // beforeSleep: first the AOF gets the commands of the iteration (written,
 // and fsynced with appendfsync always), then the replies are handed to the
 // connections. So no client ever sees the reply of a write that is not in
-// the AOF yet.
+// the AOF yet. Replicas get the commands after the AOF, too.
 func (s *Server) beforeSleep() {
+	s.serveWaiters()
 	if !s.flushAOF() {
 		// The commands are not durable: their replies must never be sent.
 		for i, p := range s.pending {
@@ -509,6 +544,7 @@ func (s *Server) beforeSleep() {
 		s.pending = s.pending[:0]
 		return
 	}
+	s.flushReplication()
 	for i, p := range s.pending {
 		s.flush(p.conn, p.c)
 		if p.close {
@@ -541,7 +577,9 @@ const replyBufKeep = 64 << 10
 // piece, so a pipeline costs one socket write.
 func (s *Server) flush(conn *network.Conn, c *command.Client) {
 	c.ReplyPending = false
-	conn.Write(c.Reply.Bytes())
+	if !c.Replica { // a replication link carries only the stream
+		conn.Write(c.Reply.Bytes())
+	}
 	c.Reply.Reset(replyBufKeep)
 	if c.CloseAfterReply {
 		conn.CloseAfterWrite()

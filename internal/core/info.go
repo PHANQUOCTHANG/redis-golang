@@ -196,19 +196,15 @@ func (s *Server) infoStats(b *infoBuilder) {
 	b.field("total_commands_processed", s.stats.commands)
 	b.field("instantaneous_ops_per_sec", s.stats.opsPerSec())
 	b.field("rejected_connections", s.stats.rejected)
+	b.field("sync_full", s.stats.syncFull)
+	b.field("sync_partial_ok", s.stats.syncPartialOK)
+	b.field("sync_partial_err", s.stats.syncPartialErr)
 	b.field("expired_keys", ks.ExpiredKeys)
 	b.field("evicted_keys", ks.EvictedKeys)
 	b.field("keyspace_hits", ks.KeyspaceHits)
 	b.field("keyspace_misses", ks.KeyspaceMisses)
 	b.field("pubsub_channels", len(s.pubsub.channels))
 	b.field("pubsub_patterns", len(s.pubsub.patterns))
-}
-
-func (s *Server) infoReplication(b *infoBuilder) {
-	b.field("role", "master")
-	b.field("connected_slaves", 0)
-	b.field("master_replid", s.stats.runID)
-	b.field("master_repl_offset", 0)
 }
 
 func (s *Server) infoKeyspace(b *infoBuilder) {

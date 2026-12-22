@@ -64,6 +64,25 @@ func configParams() []*configParam {
 		{name: "requirepass", get: func(c *Config) string { return c.RequirePass },
 			set: func(c *Config, v string) error { c.RequirePass = v; return nil }, mutable: true},
 
+		{name: "replicaof", get: func(c *Config) string { return c.ReplicaOf }, set: func(c *Config, v string) error {
+			if strings.EqualFold(v, "no one") {
+				v = ""
+			}
+			if v != "" {
+				if _, _, err := parseReplicaOf(v); err != nil {
+					return err
+				}
+			}
+			c.ReplicaOf = v
+			return nil
+		}},
+		{name: "masterauth", get: func(c *Config) string { return c.MasterAuth },
+			set: func(c *Config, v string) error { c.MasterAuth = v; return nil }, mutable: true},
+		memoryParam("repl-backlog-size", func(c *Config) *int64 { return &c.ReplBacklogSize }, true,
+			func(s *Server) { s.resizeBacklog() }),
+		intParam("repl-timeout", func(c *Config) *int { return &c.ReplTimeout }, 1, math.MaxInt32, true),
+		intParam("repl-ping-replica-period", func(c *Config) *int { return &c.ReplPingPeriod }, 1, math.MaxInt32, true),
+
 		strParam("dir", func(c *Config) *string { return &c.Dir }, false),
 		boolParam("appendonly", func(c *Config) *bool { return &c.AppendOnly }, false),
 		strParam("appendfilename", func(c *Config) *string { return &c.AppendFilename }, false),
@@ -185,6 +204,19 @@ func memoryParam(name string, field func(*Config) *int64, mutable bool, apply fu
 		}}
 }
 
+// parseReplicaOf splits "host port".
+func parseReplicaOf(v string) (host string, port int, err error) {
+	f := strings.Fields(v)
+	if len(f) != 2 {
+		return "", 0, errors.New("argument must be <host> <port>")
+	}
+	port, err = strconv.Atoi(f[1])
+	if err != nil || port < 1 || port > 65535 {
+		return "", 0, errors.New("Invalid master port")
+	}
+	return f[0], port, nil
+}
+
 // ParseMemory parses a size as redis.conf writes it: 1024, 1k (1000),
 // 1kb (1024), 64mb, 1gb, in any case.
 func ParseMemory(v string) (int64, error) {
@@ -232,7 +264,7 @@ func formatSaveParams(ps []SaveParam) string {
 
 func formatOutputLimits(c *Config) string {
 	var parts []string
-	for _, l := range []network.OutputLimit{c.OutputLimitNormal, c.OutputLimitPubSub} {
+	for _, l := range []network.OutputLimit{c.OutputLimitNormal, c.OutputLimitReplica, c.OutputLimitPubSub} {
 		parts = append(parts, l.Class, strconv.Itoa(l.Hard), strconv.Itoa(l.Soft), strconv.FormatInt(int64(l.SoftFor/time.Second), 10))
 	}
 	return strings.Join(parts, " ")
@@ -257,6 +289,9 @@ func parseOutputLimits(c *Config, v string) error {
 			c.OutputLimitNormal = l
 		case "pubsub":
 			c.OutputLimitPubSub = l
+		case "slave", "replica":
+			l.Class = "slave" // the name Redis prints
+			c.OutputLimitReplica = l
 		default:
 			return errors.New("Invalid client class specified in buffer limit configuration.")
 		}

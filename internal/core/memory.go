@@ -16,7 +16,7 @@ import (
 // policy with no key having a TTL.
 //
 // An evicted key is deleted exactly like an expired one: a DEL goes to the
-// AOF (and to replicas, later), so replaying the AOF never brings it back,
+// AOF and to the replicas, so replaying the AOF never brings it back,
 // and clients watching it fail their EXEC.
 
 const errOOM = "OOM command not allowed when used memory > 'maxmemory'."
@@ -74,9 +74,10 @@ const (
 	evictFail                       // still over and nothing left to evict
 )
 
-// performEvictions evicts keys until the dataset fits in maxmemory.
+// performEvictions evicts keys until the dataset fits in maxmemory. A
+// replica never does (replica-ignore-maxmemory): its master decides.
 func (s *Server) performEvictions() evictResult {
-	if s.load != nil || !s.overMaxMemory() {
+	if s.load != nil || s.isReplica() || !s.overMaxMemory() {
 		return evictOK
 	}
 	now := time.Now()

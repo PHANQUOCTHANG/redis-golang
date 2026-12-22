@@ -77,7 +77,7 @@ func (s *Server) closeIdleClients(now int64) {
 	}
 	limit := int64(s.cfg.Timeout) * 1000
 	for _, c := range s.clients {
-		if now-c.LastActive <= limit || c.Sub.Count() > 0 || s.blocking.clients[c] != nil {
+		if now-c.LastActive <= limit || c.Sub.Count() > 0 || c.Replica || s.blocking.clients[c] != nil {
 			continue
 		}
 		s.log.Debug("closing idle client", "id", c.ID, "addr", c.Addr)
@@ -311,9 +311,12 @@ func parseClientType(name string) (string, bool) {
 	return "", false
 }
 
-// clientType is the class of a client; there are no replication links yet,
-// so only normal and pubsub occur.
+// clientType is the class of a client. The link to our own master is not a
+// client connection, so "master" matches nothing.
 func clientType(c *command.Client) string {
+	if c.Replica {
+		return "replica"
+	}
 	if c.Sub.Count() > 0 {
 		return "pubsub"
 	}
@@ -394,11 +397,14 @@ func (s *Server) writeClientInfo(b *strings.Builder, c *command.Client, now int6
 	b.WriteByte('\n')
 }
 
-// clientFlags are CLIENT LIST's flags, in Redis' order: P subscribed,
+// clientFlags are CLIENT LIST's flags, in Redis' order: S replica, P subscribed,
 // x in MULTI, b blocked, d a watched key changed, c closing after the
 // reply; N if none.
 func clientFlags(c *command.Client, blocked bool) string {
 	var f []byte
+	if c.Replica {
+		f = append(f, 'S')
+	}
 	if c.Sub.Count() > 0 {
 		f = append(f, 'P')
 	}
