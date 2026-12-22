@@ -34,6 +34,11 @@ type Conn struct {
 	spare      []byte    // buffer the writer gives back, reused for pending
 	closeAfter bool      // close once pending is flushed (QUIT, protocol error)
 	closed     bool
+	// A replica being synchronized (see Hold): Write keeps its bytes in
+	// held until the snapshot in stream has been sent.
+	holding bool
+	held    []byte
+	stream  *Stream
 
 	wake      chan struct{} // capacity 1: "pending has data or closeAfter changed"
 	quit      chan struct{} // closed by Close
@@ -57,7 +62,7 @@ func (c *Conn) FD() int64 { return c.fd }
 func (c *Conn) Queued() int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return len(c.pending) + c.inflight
+	return len(c.pending) + len(c.held) + c.inflight
 }
 
 // socketFD reads the descriptor of nc once, when the connection starts.
@@ -127,7 +132,7 @@ func (c *Conn) Write(b []byte) bool {
 		c.mu.Unlock()
 		return false
 	}
-	size := len(c.pending) + c.inflight + len(b)
+	size := len(c.pending) + len(c.held) + c.inflight + len(b)
 	if c.limit.exceeded(size, time.Now(), &c.softSince) {
 		limit := c.limit
 		c.mu.Unlock()
@@ -136,10 +141,79 @@ func (c *Conn) Write(b []byte) bool {
 		c.Close()
 		return false
 	}
+	if c.holding {
+		c.held = append(c.held, b...)
+		c.mu.Unlock()
+		return true
+	}
 	c.pending = append(c.pending, b...)
 	c.mu.Unlock()
 	c.signal()
 	return true
+}
+
+// Stream is a payload sent straight from a reader (a snapshot file), so it
+// never sits in memory: Header, then exactly Size bytes of Body.
+type Stream struct {
+	Header []byte
+	Body   io.ReadCloser
+	Size   int64
+}
+
+// Hold makes the bytes of later Writes wait until SendStream's payload has
+// been sent. A master uses it for a full resynchronization: the commands
+// that run while the snapshot is prepared and sent must follow it. Held
+// bytes count in the output limit.
+func (c *Conn) Hold() {
+	c.mu.Lock()
+	c.holding = true
+	c.mu.Unlock()
+}
+
+// WriteThrough queues bytes ahead of the held ones (a keepalive while the
+// snapshot is being prepared).
+func (c *Conn) WriteThrough(b []byte) {
+	c.mu.Lock()
+	if !c.closed {
+		c.pending = append(c.pending, b...)
+	}
+	c.mu.Unlock()
+	c.signal()
+}
+
+// SendStream sends the payload, then the held bytes, and ends the hold. It
+// takes ownership of the body: it is closed in every case.
+func (c *Conn) SendStream(st *Stream) {
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		st.Body.Close()
+		return
+	}
+	c.stream = st
+	c.mu.Unlock()
+	c.signal()
+}
+
+// send copies the payload to the socket.
+func (st *Stream) send(w io.Writer) error {
+	if _, err := w.Write(st.Header); err != nil {
+		return err
+	}
+	_, err := io.CopyN(w, st.Body, st.Size)
+	return err
+}
+
+// dropStream closes a payload that will not be sent: the writer goroutine
+// calls it when it exits, after which SendStream refuses new ones.
+func (c *Conn) dropStream() {
+	c.mu.Lock()
+	st := c.stream
+	c.stream = nil
+	c.mu.Unlock()
+	if st != nil {
+		st.Body.Close()
+	}
 }
 
 // CloseAfterWrite closes the connection once every queued reply is sent.
@@ -156,7 +230,7 @@ func (c *Conn) Close() {
 	c.closeOnce.Do(func() {
 		c.mu.Lock()
 		c.closed = true
-		c.pending = nil
+		c.pending, c.held = nil, nil
 		c.mu.Unlock()
 		close(c.quit)
 		_ = c.nc.Close()
@@ -171,6 +245,7 @@ func (c *Conn) signal() {
 }
 
 func (c *Conn) writeLoop() {
+	defer c.dropStream()
 	for {
 		select {
 		case <-c.wake:
@@ -182,6 +257,22 @@ func (c *Conn) writeLoop() {
 			if c.closed {
 				c.mu.Unlock()
 				return
+			}
+			if len(c.pending) == 0 && c.stream != nil {
+				st := c.stream
+				c.stream = nil
+				c.mu.Unlock()
+				err := st.send(c.nc)
+				st.Body.Close()
+				if err != nil {
+					c.log.Debug("sending a snapshot failed", "id", c.id, "err", err)
+					c.Close()
+					return
+				}
+				c.mu.Lock()
+				c.pending, c.held, c.holding = c.held, nil, false
+				c.mu.Unlock()
+				continue
 			}
 			if len(c.pending) == 0 {
 				closeNow := c.closeAfter
