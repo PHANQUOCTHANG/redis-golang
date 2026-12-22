@@ -428,3 +428,21 @@ func BenchmarkUpdateScoreInPlace(b *testing.B) {
 		scores[i] = ns
 	}
 }
+
+// Nodes of the usual heights are one allocation; taller ones are two.
+func TestNewNode(t *testing.T) {
+	for lvl := 1; lvl <= MaxLevel; lvl++ {
+		if n := newNode(lvl); n.Levels() != lvl || cap(n.levels) != lvl {
+			t.Fatalf("newNode(%d) has %d levels (cap %d)", lvl, n.Levels(), cap(n.levels))
+		}
+		want := 1.0
+		if lvl > InlineLevels {
+			want = 2
+		}
+		var sink *Node
+		if got := testing.AllocsPerRun(100, func() { sink = newNode(lvl) }); got != want {
+			t.Errorf("newNode(%d) makes %v allocations, want %v", lvl, got, want)
+		}
+		_ = sink
+	}
+}
