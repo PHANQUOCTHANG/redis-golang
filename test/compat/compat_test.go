@@ -104,6 +104,8 @@ func same(mode string, want, got resp.Value) bool {
 	switch {
 	case mode == "any":
 		return true
+	case mode == "shape":
+		return sameShape(want, got)
 	case mode == "sort":
 		return sortedString(want) == sortedString(got)
 	case mode == "pairs":
@@ -118,8 +120,17 @@ func same(mode string, want, got resp.Value) bool {
 	return want.String() == got.String()
 }
 
+// sameShape reports whether the replies have the same type and number of
+// elements; errors must be equal.
+func sameShape(want, got resp.Value) bool {
+	if want.Type == resp.Error {
+		return want.String() == got.String()
+	}
+	return want.Type == got.Type && want.Null == got.Null && len(want.Array) == len(got.Array)
+}
+
 func sortedString(v resp.Value) string {
-	if v.Type != resp.Array {
+	if v.Type != resp.Array && v.Type != resp.Set {
 		return v.String()
 	}
 	elems := make([]string, len(v.Array))
@@ -127,12 +138,13 @@ func sortedString(v resp.Value) string {
 		elems[i] = e.String()
 	}
 	slices.Sort(elems)
-	return fmt.Sprint(elems)
+	return string(v.Type) + fmt.Sprint(elems)
 }
 
-// sortedPairs prints a flat [k1 v1 k2 v2 ...] array as its sorted pairs.
+// sortedPairs prints a flat [k1 v1 k2 v2 ...] array, or a RESP3 map, as its
+// sorted pairs.
 func sortedPairs(v resp.Value) string {
-	if v.Type != resp.Array || len(v.Array)%2 != 0 {
+	if (v.Type != resp.Array && v.Type != resp.Map) || len(v.Array)%2 != 0 {
 		return v.String()
 	}
 	pairs := make([]string, 0, len(v.Array)/2)
@@ -140,7 +152,7 @@ func sortedPairs(v resp.Value) string {
 		pairs = append(pairs, v.Array[i].String()+"="+v.Array[i+1].String())
 	}
 	slices.Sort(pairs)
-	return fmt.Sprint(pairs)
+	return string(v.Type) + fmt.Sprint(pairs)
 }
 
 // scanAll iterates SCAN (or HSCAN/SSCAN/ZSCAN key, when args start with
