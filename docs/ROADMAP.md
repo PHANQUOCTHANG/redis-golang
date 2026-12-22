@@ -153,7 +153,7 @@ Cột **Bài toán khó** là thứ cần hiểu sâu và là chất liệu đ�
 | ID | Feature | Nghiệp vụ chính | Bài toán khó | Kiểm chứng (DoD) | Giờ | Tuần | TT | Tham chiếu |
 |---|---|---|---|---|---|---|---|---|
 | F7.1 | So sánh chéo (bản đầy đủ) | Mở rộng bộ đã có từ F1.8: sinh chuỗi lệnh ngẫu nhiên dài, phủ mọi nhóm lệnh | Sinh chuỗi lệnh có ý nghĩa; bỏ qua các trường hợp không tất định | Job CI với container `redis:7`, 0 sai khác | 3 | W17 | ☐ | §6 |
-| F7.2 | Benchmark cuối | `redis-benchmark` có và không có pipeline, so với Redis thật; **cả hai server chạy trong container Linux** trên cùng mạng Docker | Profiling bằng `pprof`, tối ưu chỗ cấp phát nhiều | `BENCHMARK.md` hoàn chỉnh, ghi rõ cấu hình máy | 5 | W17 | ☐ | §7, §8 |
+| F7.2 | Benchmark cuối | `redis-benchmark` có và không có pipeline, so với Redis thật; **cả hai server chạy trong container Linux** trên cùng mạng Docker | Profiling bằng `pprof`, tối ưu chỗ cấp phát nhiều | `BENCHMARK.md` hoàn chỉnh, ghi rõ cấu hình máy | 5 | W17 | ◐ | §7, §8 |
 | F7.3 | Tài liệu | `README.md` (danh sách lệnh **chính xác**), `ARCHITECTURE.md` có sơ đồ | — | Người lạ clone về chạy được trong 5 phút | 5 | W17 | ☐ | §10 |
 | F7.4 | Dọn dẹp | Coverage, goroutine leak, `go vet`, lint | — | CI xanh | 2 | W17 | ☐ | |
 | F7.5 | Phát hành | Merge `development` → `main`, tag `v1.0.0` | — | Release trên GitHub | 1 | W18 | ☐ | |
