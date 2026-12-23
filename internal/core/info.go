@@ -182,7 +182,7 @@ func (s *Server) infoPersistence(b *infoBuilder) {
 	b.field("aof_rewrite_in_progress", boolInt(s.bg != nil && s.bg.kind == bgRewrite))
 	b.field("aof_rewrite_scheduled", boolInt(s.rewriteScheduled))
 	b.field("aof_last_bgrewrite_status", status(!s.aofRewriteFailed))
-	b.field("aof_last_write_status", status(s.aofWriteErr == nil))
+	b.field("aof_last_write_status", status(s.aofError() == nil))
 	if s.aof != nil {
 		b.field("aof_current_size", s.aof.Size())
 		b.field("aof_base_size", s.aof.BaseSize())

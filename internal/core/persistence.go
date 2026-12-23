@@ -46,6 +46,8 @@ func (s *Server) aofConfig() aof.Config {
 		Prefix: s.cfg.AppendFilename,
 		Fsync:  s.cfg.AppendFsync,
 		Logger: s.log,
+
+		SyncFile: s.testAOFSync,
 	}
 }
 
@@ -339,8 +341,17 @@ func (s *Server) writeRefused(flags command.Flags) string {
 			"snapshotting fails (stop-writes-on-bgsave-error option). Please check the " +
 			"Redis logs for details about the RDB error."
 	}
-	if s.aofWriteErr != nil {
-		return "MISCONF Errors writing to the AOF file: " + s.aofWriteErr.Error()
+	if err := s.aofError(); err != nil {
+		return "MISCONF Errors writing to the AOF file: " + err.Error()
 	}
 	return ""
+}
+
+// aofError is why the AOF cannot take writes now: the last write failed,
+// or the last background fsync did (everysec). nil if it works.
+func (s *Server) aofError() error {
+	if s.aofWriteErr != nil || s.aof == nil {
+		return s.aofWriteErr
+	}
+	return s.aof.SyncErr()
 }
