@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -247,5 +248,83 @@ func TestOpenRemovesOrphanFiles(t *testing.T) {
 	want := "appendonly.aof.1.incr.aof appendonly.aof.manifest unrelated.txt"
 	if strings.Join(names, " ") != want {
 		t.Fatalf("files: %v, want %s", names, want)
+	}
+}
+
+// openBreakable opens an everysec AOF whose fsync fails while the returned
+// flag is set.
+func openBreakable(t *testing.T) (*AOF, *atomic.Bool) {
+	t.Helper()
+	broken := new(atomic.Bool)
+	a, err := Open(Config{
+		Dir: t.TempDir(), Prefix: "appendonly.aof", Fsync: FsyncEverySec, Logger: quiet(),
+		SyncFile: func(f *os.File) error {
+			if broken.Load() {
+				return errors.New("disk error")
+			}
+			return f.Sync()
+		},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { broken.Store(false); a.Close() })
+	return a, broken
+}
+
+func waitSyncErr(t *testing.T, a *AOF, want bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for (a.SyncErr() != nil) != want {
+		if time.Now().After(deadline) {
+			t.Fatalf("SyncErr = %v, want an error: %v", a.SyncErr(), want)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// A failed background fsync is reported, and retried without new data.
+func TestEverysecReportsFsyncErrors(t *testing.T) {
+	t.Parallel()
+	a, broken := openBreakable(t)
+	broken.Store(true)
+	a.Feed(0, argv("SET", "k", "v"))
+	if err := a.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	waitSyncErr(t, a, true)
+	broken.Store(false)
+	waitSyncErr(t, a, false)
+}
+
+// A rewrite while the fsync fails: it is refused and the error stays until
+// an fsync works. One that works fsyncs the old file, so nothing is left to
+// retry and the error must be cleared there.
+func TestRewriteWithFsyncErrors(t *testing.T) {
+	t.Parallel()
+	a, broken := openBreakable(t)
+	broken.Store(true)
+	a.Feed(0, argv("SET", "k", "v"))
+	if _, err := a.BeginRewrite(); err == nil {
+		t.Fatal("BeginRewrite worked without a working fsync")
+	}
+	if a.SyncErr() == nil {
+		t.Fatal("the failed fsync of BeginRewrite was not recorded")
+	}
+	broken.Store(false)
+	if _, err := a.BeginRewrite(); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.SyncErr(); err != nil {
+		t.Fatalf("SyncErr after a rewrite that fsynced = %v", err)
+	}
+	// The worker may find the old file closed: that is no disk error.
+	old, err := os.Create(filepath.Join(t.TempDir(), "old"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+	if err := a.fsync(old); err == nil || a.SyncErr() != nil {
+		t.Fatalf("closed file: %v, SyncErr = %v", err, a.SyncErr())
 	}
 }

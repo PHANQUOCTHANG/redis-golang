@@ -57,6 +57,9 @@ type Config struct {
 	Prefix string // appendfilename, e.g. "appendonly.aof"
 	Fsync  Fsync
 	Logger *slog.Logger
+	// SyncFile fsyncs an incr file; nil means (*os.File).Sync. Tests use it
+	// to simulate a failing disk.
+	SyncFile func(*os.File) error
 }
 
 // AOF appends the propagated stream to the current incr file. It is owned
@@ -75,6 +78,8 @@ type AOF struct {
 
 	unsynced atomic.Bool  // data written but not fsynced yet (everysec)
 	fsyncs   atomic.Int64 // number of fsyncs done, for tests and INFO
+	// syncErr is the error of the last fsync, nil if it worked (everysec).
+	syncErr  atomic.Pointer[error]
 	stop     chan struct{}
 	syncDone chan struct{}
 }
@@ -103,6 +108,9 @@ func ReadManifest(cfg Config) (*Manifest, bool, error) {
 func Open(cfg Config, m *Manifest) (*AOF, error) {
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
+	}
+	if cfg.SyncFile == nil {
+		cfg.SyncFile = (*os.File).Sync
 	}
 	a := &AOF{cfg: cfg, m: m, stop: make(chan struct{}), syncDone: make(chan struct{})}
 	if m == nil {
@@ -228,10 +236,9 @@ func (a *AOF) Flush() error {
 	}
 	switch a.cfg.Fsync {
 	case FsyncAlways:
-		if err := a.f.Sync(); err != nil {
+		if err := a.fsync(a.f); err != nil {
 			return err
 		}
-		a.fsyncs.Add(1)
 	case FsyncEverySec:
 		a.unsynced.Store(true)
 	}
@@ -269,16 +276,44 @@ func (a *AOF) syncNow() {
 	a.mu.Lock()
 	f := a.f
 	a.mu.Unlock()
-	// The executor may close f meanwhile (rotation); it fsyncs a file
-	// itself before closing it, so that error is harmless.
-	if err := f.Sync(); err != nil {
-		if !errors.Is(err, os.ErrClosed) {
-			a.cfg.Logger.Warn("AOF background fsync failed", "err", err)
-			a.unsynced.Store(true)
+	_ = a.fsync(f) // kept in syncErr, and tried again at the next tick
+}
+
+// fsync syncs f, the current file or one just replaced. With everysec it
+// also records the result for SyncErr; after a failure the worker tries
+// again every second, so the error goes away once the disk works.
+//
+// As in Redis, a later fsync that works clears the error. Linux may have
+// dropped the pages of the failed one, so a power loss could still lose
+// them; the next AOF rewrite writes the whole dataset again.
+func (a *AOF) fsync(f *os.File) error {
+	err := a.cfg.SyncFile(f)
+	if err == nil {
+		a.fsyncs.Add(1)
+		if a.syncErr.Swap(nil) != nil {
+			a.cfg.Logger.Info("AOF fsync works again")
 		}
-		return
+		return nil
 	}
-	a.fsyncs.Add(1)
+	// The executor may close f under the worker (rotation); it fsyncs a
+	// file itself before closing it, so that error is harmless.
+	if a.cfg.Fsync == FsyncEverySec && !errors.Is(err, os.ErrClosed) {
+		if a.syncErr.Swap(&err) == nil {
+			a.cfg.Logger.Error("AOF fsync failed, retrying every second", "err", err)
+		}
+		a.unsynced.Store(true)
+	}
+	return err
+}
+
+// SyncErr is the error of the last fsync with appendfsync everysec, nil if
+// it worked: until then, what was written may not be on disk. With always,
+// Flush returns the error itself.
+func (a *AOF) SyncErr() error {
+	if p := a.syncErr.Load(); p != nil {
+		return *p
+	}
+	return nil
 }
 
 // Fsyncs is the number of fsyncs done so far.
@@ -299,7 +334,7 @@ func (a *AOF) Close() error {
 	err := a.Flush()
 	close(a.stop)
 	<-a.syncDone
-	if serr := a.f.Sync(); err == nil {
+	if serr := a.cfg.SyncFile(a.f); err == nil {
 		err = serr
 	}
 	if cerr := a.f.Close(); err == nil {
@@ -310,10 +345,9 @@ func (a *AOF) Close() error {
 
 // Sync fsyncs the current file now, whatever the policy.
 func (a *AOF) Sync() error {
-	if err := a.f.Sync(); err != nil {
+	if err := a.fsync(a.f); err != nil {
 		return err
 	}
-	a.fsyncs.Add(1)
 	a.unsynced.Store(false)
 	return nil
 }

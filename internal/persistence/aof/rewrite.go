@@ -39,7 +39,7 @@ func (a *AOF) BeginRewrite() (RewriteStart, error) {
 	if err := a.Flush(); err != nil {
 		return RewriteStart{}, err
 	}
-	if err := a.f.Sync(); err != nil {
+	if err := a.fsync(a.f); err != nil {
 		return RewriteStart{}, err
 	}
 	incr := a.m.nextIncr(a.cfg.Prefix)

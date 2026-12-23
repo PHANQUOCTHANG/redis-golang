@@ -8,6 +8,7 @@ import (
 	"errors"
 	"log/slog"
 	"net"
+	"os"
 	"strconv"
 	"sync"
 	"time"
@@ -210,6 +211,9 @@ type Server struct {
 	// testLoadStep, if set, runs before each loading step; returning true
 	// skips the step (tests use it to hold the server in the loading state).
 	testLoadStep func() (skip bool)
+
+	// testAOFSync, if set before Start, replaces the fsync of the AOF.
+	testAOFSync func(*os.File) error
 
 	bg               *bgJob // background job in progress (BGSAVE, rewrite)
 	bgDone           chan bgResult
