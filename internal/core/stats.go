@@ -13,6 +13,7 @@ type serverStats struct {
 	connections int64  // total_connections_received
 	commands    int64  // total_commands_processed
 	rejected    int64  // rejected_connections (maxclients)
+	queryLimit  int64  // client_query_buffer_limit_disconnections
 	peakMemory  int64  // used_memory_peak
 	// Resynchronizations served to replicas (sync_full ...).
 	syncFull, syncPartialOK, syncPartialErr int64
@@ -58,7 +59,7 @@ func (st *serverStats) opsPerSec() int64 {
 // the current state (connected clients, memory) does not change.
 func (s *Server) resetStats() {
 	st := &s.stats
-	st.connections, st.commands, st.rejected = 0, 0, 0
+	st.connections, st.commands, st.rejected, st.queryLimit = 0, 0, 0, 0
 	st.syncFull, st.syncPartialOK, st.syncPartialErr = 0, 0, 0
 	st.peakMemory = s.keyspace.UsedMemory()
 	st.opsSamples = [opsSampleCount]float64{}

@@ -25,7 +25,8 @@ import (
 //   - Timeouts are a min-heap of deadlines; the executor loop wakes up for
 //     the earliest one.
 //   - A blocked client runs nothing else: the commands it pipelined after
-//     the blocking one wait in its deferred queue, in order.
+//     the blocking one wait in its deferred queue, in order. The queue is
+//     bounded by client-query-buffer-limit.
 
 // blockedClient is the state of a client parked by a blocking command.
 type blockedClient struct {
@@ -38,7 +39,8 @@ type blockedClient struct {
 	// deferredErr a protocol error that followed them.
 	deferred    [][][]byte
 	deferredErr error
-	heapIdx     int // position in the timeout heap, -1 if not in it
+	deferredMem int64 // what deferred holds in memory, see commandMem
+	heapIdx     int   // position in the timeout heap, -1 if not in it
 }
 
 type blockingState struct {
@@ -179,7 +181,7 @@ func (s *Server) serveBlocked(c *command.Client) {
 		c.Block.Deadline = b.deadline
 		s.afterCommand(c, b.cmd, b.args)
 		nb := s.blocking.clients[c]
-		nb.deferred, nb.deferredErr = b.deferred, b.deferredErr
+		nb.deferred, nb.deferredErr, nb.deferredMem = b.deferred, b.deferredErr, b.deferredMem
 		return
 	}
 	s.replyLater(c)

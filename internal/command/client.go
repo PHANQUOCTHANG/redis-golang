@@ -72,6 +72,8 @@ type Transaction struct {
 	// Flags is the union of the queued commands' flags: EXEC of a
 	// transaction holding a write is refused like a write.
 	Flags Flags
+	// Mem is the memory Queue takes, bounded by client-query-buffer-limit.
+	Mem int64
 }
 
 // Subscriptions are a client's Pub/Sub channels and patterns, in the order

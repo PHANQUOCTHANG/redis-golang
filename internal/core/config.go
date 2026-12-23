@@ -108,6 +108,8 @@ func configParams() []*configParam {
 		boolParam("stop-writes-on-bgsave-error", func(c *Config) *bool { return &c.StopWritesOnBgsaveError }, true),
 		intParam("auto-aof-rewrite-percentage", func(c *Config) *int { return &c.AutoAOFRewritePercentage }, 0, 1<<31-1, true),
 		memoryParam("auto-aof-rewrite-min-size", func(c *Config) *int64 { return &c.AutoAOFRewriteMinSize }, true, nil),
+		withRange(memoryParam("client-query-buffer-limit", func(c *Config) *int64 { return &c.QueryBufferLimit }, true, nil),
+			func(c *Config) int64 { return c.QueryBufferLimit }, 1<<20, math.MaxInt64),
 		{name: "client-output-buffer-limit", get: formatOutputLimits, set: parseOutputLimits},
 
 		{name: "slowlog-log-slower-than", get: func(c *Config) string { return strconv.FormatInt(c.SlowlogLogSlowerThan, 10) },

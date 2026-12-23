@@ -196,6 +196,7 @@ func (s *Server) infoStats(b *infoBuilder) {
 	b.field("total_commands_processed", s.stats.commands)
 	b.field("instantaneous_ops_per_sec", s.stats.opsPerSec())
 	b.field("rejected_connections", s.stats.rejected)
+	b.field("client_query_buffer_limit_disconnections", s.stats.queryLimit)
 	b.field("sync_full", s.stats.syncFull)
 	b.field("sync_partial_ok", s.stats.syncPartialOK)
 	b.field("sync_partial_err", s.stats.syncPartialErr)
