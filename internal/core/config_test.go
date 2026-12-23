@@ -160,12 +160,7 @@ func TestConfigSetMaxMemoryEvicts(t *testing.T) {
 	if got := c.do("CONFIG", "SET", "maxmemory", "200kb"); got != "+OK" {
 		t.Fatal(got)
 	}
-	deadline := 50
-	for usedMemory(s) > 200<<10 && deadline > 0 {
-		c.do("PING")
-		deadline--
-	}
-	if used := usedMemory(s); used > 200<<10 {
-		t.Fatalf("still %d bytes", used)
-	}
+	// Each turn evicts for a limited time, so a slow machine needs more of
+	// them: wait on the result, not on a number of turns.
+	waitFor(t, func() bool { return usedMemory(s) <= 200<<10 })
 }
