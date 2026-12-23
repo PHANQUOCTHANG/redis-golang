@@ -2,6 +2,8 @@ module github.com/PHANQUOCTHANG/redis-golang
 
 go 1.26.0
 
+toolchain go1.27.5
+
 require github.com/redis/go-redis/v9 v9.24.1
 
 require (
