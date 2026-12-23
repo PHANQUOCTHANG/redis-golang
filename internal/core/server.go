@@ -316,7 +316,7 @@ func (s *Server) Start() error {
 		Logger:      s.log,
 	})
 	if err != nil {
-		s.closePersistence()
+		_ = s.closePersistence()
 		return err
 	}
 	s.ln = ln
@@ -380,7 +380,7 @@ func (s *Server) fatal(err error) {
 	}
 	s.fatalErr = err
 	s.log.Error("fatal error, shutting down", "err", err)
-	go s.Close()
+	go func() { _ = s.Close() }()
 }
 
 // run is the executor loop. Each iteration handles what is ready (events,
@@ -444,7 +444,7 @@ func (s *Server) run() {
 func (s *Server) closeIfShuttingDown() {
 	if s.closeRequested {
 		s.closeRequested = false
-		go s.close(shutdownGrace)
+		go func() { _ = s.close(shutdownGrace) }()
 	}
 }
 

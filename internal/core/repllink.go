@@ -287,7 +287,7 @@ func (l *masterLink) receiveSnapshot(br *bufio.Reader) (path string, err error) 
 		return "", err
 	}
 	defer func() {
-		f.Close()
+		_ = f.Close() // read back at once, and never after a crash
 		if err != nil {
 			os.Remove(f.Name())
 		}

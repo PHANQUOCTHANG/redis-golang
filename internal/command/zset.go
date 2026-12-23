@@ -675,7 +675,7 @@ func zremrangeHandler(typ rangeType) Handler {
 		case rangeLex:
 			removed = z.DeleteRangeByLex(lr)
 		}
-		c.Changed(args[1], int(removed))
+		c.Changed(args[1], removed)
 		deleteIfEmptyZSet(c, args[1], z)
 		c.Reply.Integer(int64(removed))
 	}

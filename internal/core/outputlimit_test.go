@@ -81,10 +81,7 @@ func TestSlowSubscriberHitsSoftLimit(t *testing.T) {
 	pub := dial(t, s)
 	msg := strings.Repeat("m", 4<<10)
 	start := time.Now()
-	for {
-		if pub.do("PUBLISH", "c", msg) == ":0" {
-			break
-		}
+	for pub.do("PUBLISH", "c", msg) != ":0" {
 		if time.Since(start) > 5*time.Second {
 			t.Fatal("subscriber over the soft limit was never disconnected")
 		}

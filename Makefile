@@ -3,7 +3,7 @@ BIN       := bin/redis-server
 PKG       := ./...
 FUZZTIME  ?= 30s
 
-.PHONY: all build build-linux run test race fuzz bench bench-datatypes bench-final crash vet fmt compat docker-up docker-down clean
+.PHONY: all build build-linux run test race fuzz bench bench-datatypes bench-final crash vet lint fmt compat docker-up docker-down clean
 
 all: vet test
 
@@ -53,6 +53,11 @@ crash:
 
 vet:
 	$(GO) vet $(PKG)
+
+# Needs golangci-lint and govulncheck, in the versions CI uses (ci.yml).
+lint:
+	golangci-lint run ./cmd/... ./internal/... ./test/...
+	govulncheck ./...
 
 fmt:
 	gofmt -s -w .

@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
-	"io"
 	"math"
 	"os"
 	"slices"
@@ -333,14 +332,9 @@ func LoadConfig(cfg *Config, args []string) error {
 	if len(args) > 0 && !strings.HasPrefix(args[0], "--") {
 		path := args[0]
 		args = args[1:]
-		f, err := os.Open(path)
+		b, err := os.ReadFile(path)
 		if err != nil {
 			return fmt.Errorf("can't open config file %q: %w", path, err)
-		}
-		defer f.Close()
-		b, err := io.ReadAll(f)
-		if err != nil {
-			return err
 		}
 		text.Write(b)
 		text.WriteByte('\n')

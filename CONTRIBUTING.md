@@ -15,7 +15,7 @@ CI fails any pull request into `main` whose source is not `development`.
 
 1. Branch off the latest `development`: `git switch -c feat/<name> origin/development`.
 2. Commit with [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `docs:`, `test:`, `chore:`, `refactor:`).
-3. Run `gofmt -s -l .`, `go vet ./...` and `go test -race ./...`.
+3. Run `make lint` and `make race`.
 4. Push, then open a pull request **into `development`**, with its title and description in English.
-5. Merge with a merge commit once CI is green (test, crash, e2e, compat), then delete the branch.
+5. Merge with a merge commit once CI is green (lint, test, crash, e2e, compat), then delete the branch.
 6. At a milestone, open a pull request `development → main`, merge it once CI is green, and tag the release.

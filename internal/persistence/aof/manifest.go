@@ -159,15 +159,14 @@ func ParseManifest(r io.Reader) (*Manifest, error) {
 
 // readManifest loads dir/<prefix>.manifest; ok=false if there is none.
 func readManifest(dir, prefix string) (m *Manifest, ok bool, err error) {
-	f, err := os.Open(filepath.Join(dir, manifestName(prefix)))
+	b, err := os.ReadFile(filepath.Join(dir, manifestName(prefix)))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, false, nil
 	}
 	if err != nil {
 		return nil, false, err
 	}
-	defer f.Close()
-	m, err = ParseManifest(f)
+	m, err = ParseManifest(bytes.NewReader(b))
 	if err != nil {
 		return nil, false, fmt.Errorf("%s: %w", manifestName(prefix), err)
 	}

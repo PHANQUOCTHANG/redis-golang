@@ -125,7 +125,7 @@ func Open(cfg Config, m *Manifest) (*AOF, error) {
 		}
 		a.m.Incrs = append(a.m.Incrs, incr)
 		if err := writeManifest(cfg.Dir, cfg.Prefix, a.m); err != nil {
-			f.Close()
+			_ = f.Close()
 			return nil, err
 		}
 		a.f = f
