@@ -251,7 +251,7 @@ func srandmember(c *Ctx, args [][]byte) {
 		return
 	}
 	if count == math.MinInt64 {
-		c.Reply.Error("ERR value is out of range, value must between -9223372036854775807 and 9223372036854775807")
+		c.Reply.Error(errLongRange)
 		return
 	}
 	s, ok := lookupSet(c, args[1], false)
@@ -302,9 +302,12 @@ func smove(c *Ctx, args [][]byte) {
 		dstObj = db.NewSet(setds.New(1))
 		c.DB.SetKey(args[2], dstObj, false, c.Now)
 	}
-	dstObj.Set().Add(string(args[3]))
-	c.Changed(args[2], 1)
-	c.DB.Touch(args[1])
+	c.Changed(args[1], 1)
+	// The destination may have the member already: then it did not change,
+	// and a client watching it must not lose its transaction.
+	if dstObj.Set().Add(string(args[3])) {
+		c.Changed(args[2], 1)
+	}
 	c.Reply.Integer(1)
 }
 

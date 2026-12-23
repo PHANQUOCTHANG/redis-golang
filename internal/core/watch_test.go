@@ -80,6 +80,34 @@ func TestWatchIgnoresNoOps(t *testing.T) {
 	run(t, a, [2]string{"MULTI", "+OK"}, [2]string{"EXEC", "[]"})
 }
 
+// SMOVE to a set that has the member already changes only the source.
+func TestSmoveOfPresentMemberKeepsDestinationWatch(t *testing.T) {
+	s := startServer(t, nil)
+	a, b := dial(t, s), dial(t, s)
+	b.do("SADD", "src", "m", "x")
+	b.do("SADD", "dst", "m")
+	run(t, a, [2]string{"WATCH dst", "+OK"})
+	run(t, b, [2]string{"SMOVE src dst m", ":1"})
+	run(t, a, [2]string{"MULTI", "+OK"}, [2]string{"EXEC", "[]"}, [2]string{"WATCH src", "+OK"})
+	b.do("SADD", "src", "m")
+	run(t, a, [2]string{"UNWATCH", "+OK"}, [2]string{"WATCH src", "+OK"})
+	run(t, b, [2]string{"SMOVE src dst m", ":1"})
+	run(t, a, [2]string{"MULTI", "+OK"}, [2]string{"EXEC", "*nil"})
+}
+
+// offset + length overflows int64: this used to crash the server.
+func TestSetrangeHugeOffset(t *testing.T) {
+	c := dial(t, startServer(t, nil))
+	tooLarge := "-ERR string exceeds maximum allowed size (proto-max-bulk-len)"
+	run(t, c,
+		[2]string{"SET k hello", "+OK"},
+		[2]string{"SETRANGE k 9223372036854775807 v", tooLarge},
+		[2]string{"SETRANGE missing 9223372036854775807 v", tooLarge},
+		[2]string{"SETRANGE k 536870911 vv", tooLarge},
+		[2]string{"GET k", `"hello"`},
+	)
+}
+
 func TestUnwatchAndDiscardDropTheWatch(t *testing.T) {
 	s := startServer(t, nil)
 	a, b := dial(t, s), dial(t, s)

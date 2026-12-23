@@ -201,6 +201,10 @@ func (s *Server) publish(channel, msg []byte) int {
 
 // PUBSUB CHANNELS [pattern]: the channels with at least one subscriber.
 func (s *Server) pubsubChannels(c *command.Ctx, args [][]byte) {
+	if len(args) > 3 {
+		c.Reply.Error("ERR unknown subcommand or wrong number of arguments for '" + string(args[1]) + "'. Try PUBSUB HELP.")
+		return
+	}
 	var out []string
 	for ch := range s.pubsub.channels {
 		if len(args) == 2 || glob.Match(args[2], []byte(ch)) {

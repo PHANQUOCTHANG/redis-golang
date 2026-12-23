@@ -22,8 +22,8 @@ func (s *Server) call(c *command.Client, args [][]byte) {
 		c.LastCmd = cmd.FullName()
 	}
 	if cmd == nil {
-		if c.Tx.Active && equalFold(args[0], "exec") {
-			s.abortExec(c, errMsg) // EXEC with arguments
+		if equalFold(args[0], "exec") {
+			s.abortExec(c, errMsg) // EXEC with arguments, even outside MULTI
 			return
 		}
 		s.reject(c, errMsg)

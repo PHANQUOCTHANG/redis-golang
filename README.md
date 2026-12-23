@@ -155,6 +155,8 @@ make fuzz     # fuzz the protocol parser and the glob matcher
 
 The crash test kills the server while clients write, restarts it and checks the data. In a recorded run of 100 rounds with `appendfsync always`, none of the 17,045 acknowledged writes was lost. It kills the process, not the machine, so it does not cover power loss.
 
+The compatibility test runs hand-written scripts, then 60,000 random commands of every group on two interleaved connections, and compares each reply and the whole dataset with Redis. On a difference it prints a shortened sequence that still fails. For a longer run, choose other seeds: `COMPAT_SEED=1000 COMPAT_SEEDS=200 make compat`.
+
 CI runs the race, compatibility, fuzz and crash tests on every pull request.
 
 ## Differences from Redis
@@ -165,5 +167,7 @@ CI runs the race, compatibility, fuzz and crash tests on every pull request.
 - **Snapshots pause the server.** Go cannot `fork()`, so `BGSAVE` and `BGREWRITEAOF` first copy the keyspace in the executor. That took 244 ms for 1 million string keys. The file is then written in the background.
 - **`used_memory` is an estimate of the dataset.** It was within 3% of the live Go heap when measured, but it leaves out client buffers and garbage not yet collected, so the process uses more than `maxmemory`: 130 MiB for a 100 MB limit in the benchmark.
 - **No compact encodings.** Small hashes, sets, lists and sorted sets use the full structures, and `OBJECT ENCODING` says so.
+- **Sorted set scores follow Redis' small encoding.** Once a sorted set has more than 128 members, or one longer than 64 bytes, Redis can keep a score of `-0` and prints 17 digits in `ZSCAN` (`0.10000000000000001`). Here `-0` is always stored as `0` and `ZSCAN` prints `0.1`.
+- **`LSET` with an index beyond 32 bits is out of range.** Redis truncates the index and may overwrite another element.
 - **Normal clients have an output limit.** A client that leaves more than 256 MB of replies unread is disconnected by default; Redis sets no limit.
 - **`COMMAND DOCS` is empty**, and there is no `CONFIG REWRITE`.

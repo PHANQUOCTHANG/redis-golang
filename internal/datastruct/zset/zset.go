@@ -43,8 +43,11 @@ func (z *ZSet) Scan(cursor uint64, fn func(member string, score float64)) uint64
 	return z.dict.Scan(cursor, fn)
 }
 
-// Insert adds a member that is not in the set yet.
+// Insert adds a member that is not in the set yet. A score of -0 is stored
+// as 0, as in Redis' listpack encoding, which keeps integral scores as
+// integers.
 func (z *ZSet) Insert(member string, score float64) {
+	score += 0 // -0 + 0 is 0
 	z.dict.Set(member, score)
 	z.zsl.Insert(score, member)
 }
@@ -128,8 +131,9 @@ func (z *ZSet) Add(member []byte, score float64, flags AddFlags) (Outcome, float
 		return Unchanged, score
 	}
 	m := string(member)
-	z.dict.Set(m, score)
-	z.zsl.UpdateScore(cur, m, score)
+	stored := score + 0 // see Insert
+	z.dict.Set(m, stored)
+	z.zsl.UpdateScore(cur, m, stored)
 	return Updated, score
 }
 

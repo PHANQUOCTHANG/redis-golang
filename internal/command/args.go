@@ -4,12 +4,14 @@ import "math"
 
 // Error replies shared by many commands, word for word as Redis sends them.
 const (
-	ErrWrongType      = "WRONGTYPE Operation against a key holding the wrong kind of value"
-	ErrNotInteger     = "ERR value is not an integer or out of range"
-	ErrNotFloat       = "ERR value is not a valid float"
-	ErrSyntax         = "ERR syntax error"
-	ErrNoSuchKey      = "ERR no such key"
-	ErrDBIndex        = "ERR DB index is out of range"
+	ErrWrongType  = "WRONGTYPE Operation against a key holding the wrong kind of value"
+	ErrNotInteger = "ERR value is not an integer or out of range"
+	ErrNotFloat   = "ERR value is not a valid float"
+	ErrSyntax     = "ERR syntax error"
+	ErrNoSuchKey  = "ERR no such key"
+	ErrDBIndex    = "ERR DB index is out of range"
+	// The typo is Redis'.
+	errLongRange      = "ERR value is out of range, value must between -9223372036854775807 and 9223372036854775807"
 	ErrStringTooLarge = "ERR string exceeds maximum allowed size (proto-max-bulk-len)"
 )
 
