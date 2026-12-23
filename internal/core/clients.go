@@ -54,6 +54,32 @@ func (s *Server) acceptClient(conn *network.Conn) {
 	s.stats.connections++
 	s.clients[conn] = c
 	s.connOf[c] = conn
+	conn.SetAuthenticated(c.Authenticated)
+	if !c.Authenticated {
+		s.updateClientClass(c)
+	}
+}
+
+// maxUnauthOutput bounds the replies left unread by a client that has not
+// authenticated: it only ever gets short errors, so a client that reads
+// them never comes near it.
+const maxUnauthOutput = 1 << 20
+
+// authChanged passes c's authentication on to its connection after its
+// commands ran (AUTH, HELLO AUTH, RESET): the limits of unauthenticated
+// clients depend on it. was is the state before them.
+//
+// RESET keeps the output limit of a normal client: replies to commands
+// sent while authenticated may still be queued.
+func (s *Server) authChanged(c *command.Client, was bool) {
+	conn := s.connOf[c]
+	if conn == nil || c.Authenticated == was {
+		return
+	}
+	conn.SetAuthenticated(c.Authenticated)
+	if c.Authenticated && !c.Replica {
+		s.updateClientClass(c)
+	}
 }
 
 // killClient closes another client's connection now, from the executor.

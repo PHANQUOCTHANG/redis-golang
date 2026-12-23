@@ -33,6 +33,9 @@ type Event struct {
 	// Err is a protocol error found after Commands. The executor replies
 	// with it after the replies to Commands, then closes the connection.
 	Err error
+	// Done, if set, is closed by the executor once it has handled the
+	// event: the reader waits for it before trusting Conn's state.
+	Done chan struct{}
 }
 
 // Options tune a Listener.

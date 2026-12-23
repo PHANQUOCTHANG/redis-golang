@@ -488,6 +488,9 @@ func (s *Server) handle(ev network.Event) {
 		s.pending = append(s.pending, pendingReply{conn: ev.Conn, c: c, close: true})
 
 	case network.EventCommands:
+		if ev.Done != nil {
+			defer close(ev.Done)
+		}
 		c := s.clients[ev.Conn]
 		if c == nil || s.shuttingDown {
 			return
@@ -505,6 +508,7 @@ func (s *Server) handle(ev network.Event) {
 // connection closes. If a command blocks the client, the commands after
 // it (and protoErr) wait until it is unblocked.
 func (s *Server) runCommands(c *command.Client, cmds [][][]byte, protoErr error) {
+	defer s.authChanged(c, c.Authenticated)
 	for i, args := range cmds {
 		if c.CloseAfterReply || s.shuttingDown {
 			return

@@ -103,17 +103,21 @@ func (s *Server) punsubscribeCommand(c *command.Ctx, args [][]byte) {
 }
 
 // updateClientClass gives a client the output buffer limit of its class:
-// pubsub while it has a subscription, normal otherwise.
+// pubsub while it has a subscription, normal otherwise. Before AUTH the
+// normal limit is lowered to maxUnauthOutput.
 func (s *Server) updateClientClass(c *command.Client) {
 	conn := s.connOf[c]
 	if conn == nil {
 		return
 	}
-	if c.Sub.Count() > 0 {
-		conn.SetOutputLimit(s.cfg.OutputLimitPubSub)
-	} else {
-		conn.SetOutputLimit(s.cfg.OutputLimitNormal)
+	limit := s.cfg.OutputLimitNormal
+	switch {
+	case c.Sub.Count() > 0:
+		limit = s.cfg.OutputLimitPubSub
+	case !c.Authenticated && (limit.Hard <= 0 || limit.Hard > maxUnauthOutput):
+		limit.Class, limit.Hard = "unauthenticated", maxUnauthOutput
 	}
+	conn.SetOutputLimit(limit)
 }
 
 // unsubscribe removes c from the given channels (or patterns), from all
