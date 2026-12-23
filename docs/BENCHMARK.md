@@ -70,7 +70,7 @@ docker compose run --rm cli sh /scripts/bench_datatypes.sh
 3. **Đã loại trừ GC.** Chạy server với `GODEBUG=gctrace=1` trong lúc nạp 1M member và chạy ZRANK: 15 chu kỳ GC trong ~18 giây, tổng thời gian GC ~0%, heap sống ~144 MB. GC không phải nút thắt ở tải này.
 4. **Dict tự cài GET chậm hơn `map` ~2 lần** (chain bằng con trỏ → cache miss; `map` của Go 1.24+ là Swiss table). Đây là đánh đổi có chủ đích: đổi lại có **rehash dần** (không lệnh nào phải chờ copy cả bảng), **cursor SCAN không trạng thái** và **lấy mẫu ngẫu nhiên không lệch** cho active expire. Ở mức server, 100 ns chênh lệch không nhìn thấy được trong ~20 µs mỗi request.
 
-**Việc tiếp theo (F7.2):** profile CPU bằng `pprof` để biết chính xác 20 µs mỗi request đi đâu (syscall, chuyển goroutine qua channel, cấp phát khi parse), rồi tối ưu và đo lại.
+**Việc tiếp theo:** profile CPU bằng `pprof` để biết 20 µs mỗi request đi đâu. Đã làm ở mục F7.2 bên dưới.
 
 ## Giai đoạn 3: Persistence (16/12/2026)
 
@@ -162,3 +162,65 @@ Bản đầu tiên mất 762 ms và 2 triệu lần cấp phát cho 1M key (tạ
 - "Khớp 100%" là so toàn bộ dữ liệu (`Digest`: mọi database, key, TTL, giá trị), không chỉ `DBSIZE`.
 - `WAIT` nhanh vì master gửi `REPLCONF GETACK *` ngay khi có client chờ. Nếu chỉ dựa vào ACK định kỳ thì phải chờ tới 1 giây.
 - Ngắt mạng 5 giây trong lúc ghi liên tục (`TestClusterSurvivesAFiveSecondCut`): replica nối lại bằng `+CONTINUE`, không full sync lại.
+
+## F7.2: Profiling, tối ưu và benchmark cuối (22/12/2026)
+
+### Tìm nút thắt bằng `pprof`
+
+Đặt biến môi trường `REDIS_GO_PPROF=<địa chỉ>` thì server mở thêm `net/http/pprof` (mặc định tắt). Profile CPU 9 giây, 50 client, `SET` không pipeline, trong container Linux trên máy 14 luồng:
+
+| CPU dùng ở đâu | Trước | Sau |
+|---|---:|---:|
+| `futex` (ru ngủ / đánh thức thread) | 34% | 18% |
+| Tìm goroutine để chạy (`runtime.findRunnable`, gồm một phần `futex`) | 45% | 20% |
+| Executor (`core.(*Server).run`: chạy lệnh, AOF, trao reply) | 8% | 16% |
+| Tổng CPU đang dùng | 290% | 213% |
+
+**Lệnh chỉ chiếm 8% CPU.** Tối ưu parser hay bảng băm lúc này gần như vô ích: tiền nằm ở bộ lập lịch của Go. Mỗi request ngắn đi qua ba goroutine (đọc → executor → ghi), và với 14 thread sẵn sàng, runtime liên tục đánh thức một thread rảnh rồi lại cho nó ngủ.
+
+### Hai tối ưu được giữ lại
+
+1. **Giới hạn 4 thread Go** ([procs.go](../cmd/redis-server/procs.go)). Chỉ có một goroutine chạy lệnh, nên thêm thread không làm lệnh nhanh hơn. Đã thử 1, 2, 3, 4, 6 và 14: mức 3–4 tốt nhất, mức 1–2 làm p99 khi pipeline tăng vọt vì I/O và GC giành CPU với executor. Máy ít CPU hơn giữ nguyên số CPU; đặt `GOMAXPROCS` để tự chọn. Đo riêng tác động của thay đổi này:
+
+   | Kịch bản (trung vị) | 14 thread | 4 thread | Số vòng |
+   |---|---:|---:|---:|
+   | SET, 1 triệu key, 50 client | 38 910 | 59 523 | 5 |
+   | GET, 1 triệu key, 50 client | 43 196 | 49 423 | 5 |
+   | SET, 200 client | 42 034 | 50 414 | 8 |
+   | SET, 500 client | 36 286 | 41 958 | 8 |
+
+2. **Node skiplist nằm trong một lần cấp phát** ([skiplist.go](../internal/datastruct/skiplist/skiplist.go)). Benchmark cho thấy ZADD chỉ đạt ~40% Redis cả khi pipeline; profile chỉ ra 68% CPU nằm trong skiplist. Trước đây node và mảng `levels` là hai object, nên mỗi bước đi tốn hai lần cache miss. Giờ chúng nằm liền nhau như trong Redis. Bộ nhớ mỗi node không tăng (tổng hai size class cũ bằng một size class mới).
+
+   | Sorted set 1 triệu member (trung vị 3 lần) | Trước | Sau | |
+   |---|---:|---:|---:|
+   | ZADD đổi score | 8 309 ns | 5 020 ns | −40% |
+   | ZRANK | 3 984 ns | 2 661 ns | −33% |
+   | ZADD member mới | 4 884 ns | 3 914 ns | −20% |
+
+### Một tối ưu đã thử và bỏ
+
+**Executor ghi thẳng ra socket** (non-blocking, chỉ nhờ goroutine ghi khi socket đầy), để bớt một lần chuyển goroutine. Không pipeline: không nhanh hơn (4 thread: 57 152 → 55 582; 3 thread: 58 944 → 59 086 req/s). Pipeline 16: +8% đến +19%. Bỏ, vì nó không giúp đúng chỗ yếu nhất, lại đưa syscall vào executor và cần mã riêng cho từng hệ điều hành.
+
+### Kết quả cuối
+
+**Cách chạy** (script: [scripts/bench_final.sh](../scripts/bench_final.sh)): `make bench-final`. 50 client, 100 000 key ngẫu nhiên; 60 000 request mỗi test không pipeline, 300 000 với pipeline 16 (`_P16`). Mỗi server được làm nóng trước, thứ tự xoay mỗi vòng, 5 vòng lấy **trung vị**. Ba server ("Trước" là bản trước F7.2) được đo trong cùng một lượt; máy và phiên bản như mục Môi trường.
+
+| Test | Trước | Sau | Thay đổi | Redis 7.4 | Sau / Redis | p99 (ms): trước / sau / Redis |
+|---|---:|---:|---:|---:|---:|---|
+| SET | 45 214 | 58 823 | +30% | 84 269 | 70% | 2.487 / 1.231 / 1.095 |
+| GET | 49 423 | 48 270 | −2% | 82 417 | 59% | 1.991 / 1.487 / 1.343 |
+| INCR | 49 099 | 56 022 | +14% | 90 909 | 62% | 2.151 / 1.263 / 0.911 |
+| LPUSH | 53 811 | 66 889 | +24% | 89 153 | 75% | 1.999 / 1.167 / 0.959 |
+| HSET | 57 034 | 54 995 | −4% | 90 771 | 61% | 1.631 / 1.927 / 1.127 |
+| ZADD | 34 324 | 47 318 | +38% | 92 165 | 51% | 2.527 / 1.431 / 1.143 |
+| SET_P16 | 395 778 | 488 599 | +23% | 597 609 | 82% | 3.247 / 2.615 / 2.815 |
+| GET_P16 | 399 467 | 422 535 | +6% | 621 118 | 68% | 2.943 / 2.479 / 2.471 |
+| INCR_P16 | 351 288 | 430 416 | +23% | 696 055 | 62% | 4.503 / 3.327 / 2.399 |
+| LPUSH_P16 | 567 107 | 717 703 | +27% | 409 276 | 175% | 2.535 / 1.839 / 3.127 |
+| HSET_P16 | 453 172 | 472 440 | +4% | 562 851 | 84% | 2.583 / 2.679 / 2.831 |
+| ZADD_P16 | 130 434 | 170 261 | +31% | 258 620 | 66% | 9.759 / 7.335 / 5.511 |
+
+- **Độ tin cậy:** cùng một test vẫn lệch 10–30% giữa các lượt trên laptop này. Thay đổi vài phần trăm (GET, HSET, HSET_P16) coi như không đổi: một lượt đo trước đó, chưa có tối ưu skiplist, cho GET +35% và HSET +12%.
+- **Vẫn thua Redis khi không pipeline (51–75%).** Phần còn lại chủ yếu là syscall và việc chuyển goroutine: Redis đọc nhiều socket trong một lượt `epoll` trên một thread, còn Go cho mỗi kết nối hai goroutine. Muốn rút ngắn nữa phải tự viết event loop trên `epoll`, tức bỏ `net` của thư viện chuẩn.
+- **LPUSH_P16 cao hơn Redis** ở mọi lượt đo; Redis mã hoá list trong listpack nén còn bản Go chỉ thêm vào mảng, nên tốn ít CPU hơn nhưng nhiều bộ nhớ hơn. Đây là suy luận từ thiết kế, chưa profile Redis.
+- Các mục benchmark ở trên được đo trước tối ưu này và không đo lại.

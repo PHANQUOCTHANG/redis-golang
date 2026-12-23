@@ -23,6 +23,8 @@ const (
 	MaxLevel = 32
 	// promote is P(climb one more level) = 0.25, scaled to 16 bits.
 	promote = 0xFFFF / 4
+	// InlineLevels is the tallest node that is a single object (newNode).
+	InlineLevels = 4
 )
 
 type link struct {
@@ -39,7 +41,46 @@ type Node struct {
 	Member   string
 	Score    float64
 	backward *Node
-	levels   []link
+	levels   []link // points into the node's own allocation, see newNode
+}
+
+// newNode returns a node with lvl levels. As in Redis, the levels sit right
+// after the node, in the same allocation: a walk reads a node's score and
+// then its links, and two separate objects would cost two cache misses per
+// step. Go has no variable-size structs, so the usual heights each get a
+// type; only 1 node in 256 is taller than InlineLevels and pays for a second object.
+func newNode(lvl int) *Node {
+	switch lvl {
+	case 1:
+		n := &struct {
+			Node
+			l [1]link
+		}{}
+		n.levels = n.l[:]
+		return &n.Node
+	case 2:
+		n := &struct {
+			Node
+			l [2]link
+		}{}
+		n.levels = n.l[:]
+		return &n.Node
+	case 3:
+		n := &struct {
+			Node
+			l [3]link
+		}{}
+		n.levels = n.l[:]
+		return &n.Node
+	case 4:
+		n := &struct {
+			Node
+			l [4]link
+		}{}
+		n.levels = n.l[:]
+		return &n.Node
+	}
+	return &Node{levels: make([]link, lvl)}
 }
 
 // Next returns the following node in order, or nil at the end.
@@ -125,7 +166,8 @@ func (l *List) Insert(score float64, member string) *Node {
 		l.level = lvl
 	}
 
-	x = &Node{Member: member, Score: score, levels: make([]link, lvl)}
+	x = newNode(lvl)
+	x.Member, x.Score = member, score
 	for i := range lvl {
 		x.levels[i].forward = update[i].levels[i].forward
 		update[i].levels[i].forward = x

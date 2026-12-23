@@ -52,6 +52,8 @@ func main() {
 		log.Info("configuration loaded", "file", cfg.ConfigFile)
 	}
 
+	limitProcs(log)
+	startPprof(log)
 	srv := core.New(cfg, log)
 	if err := srv.Start(); err != nil {
 		log.Error("cannot start server", "err", err)

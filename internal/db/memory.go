@@ -2,6 +2,7 @@ package db
 
 import (
 	"github.com/PHANQUOCTHANG/redis-golang/internal/datastruct/quicklist"
+	"github.com/PHANQUOCTHANG/redis-golang/internal/datastruct/skiplist"
 )
 
 // Memory estimation.
@@ -155,13 +156,21 @@ func (o *Object) MemoryUsage(samples int) int64 {
 		n := 0
 		for node := z.List().First(); node != nil && (samples <= 0 || n < samples); node = node.Next() {
 			// The dict and the skiplist share the member string.
-			sum += allocSize(zsetEntry) + allocSize(skipNodeStruct) +
-				allocSize(node.Levels()*skipLink) + allocSize(len(node.Member))
+			sum += allocSize(zsetEntry) + skipNodeMemory(node.Levels()) + allocSize(len(node.Member))
 			n++
 		}
 		size += extrapolate(sum, n, z.Len())
 	}
 	return size
+}
+
+// skipNodeMemory is the size of a skiplist node: one object up to
+// skiplist.InlineLevels levels, two above.
+func skipNodeMemory(levels int) int64 {
+	if levels <= skiplist.InlineLevels {
+		return allocSize(skipNodeStruct + levels*skipLink)
+	}
+	return allocSize(skipNodeStruct) + allocSize(levels*skipLink)
 }
 
 func listMemory(l *quicklist.List, samples int) int64 {

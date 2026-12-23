@@ -128,17 +128,20 @@ Only the directives below are known. Any other one stops the server at startup, 
 
 ## Performance
 
-Median of 3 rounds on one laptop, with both servers and `redis-benchmark` in Linux containers. The ratio to Redis matters more than the absolute numbers.
+Median of 5 rounds on one laptop, with both servers and `redis-benchmark` in Linux containers (50 clients). The ratio to Redis matters more than the absolute numbers, which vary by 10–30% between runs.
 
-| Scenario | This server | Redis 7.4 | Ratio |
-|---|---:|---:|---:|
-| `HSET`, 50 clients | 56,227 req/s | 88,968 req/s | 63% |
-| `ZRANK` in a sorted set of 1M members | 46,937 req/s | 87,298 req/s | 54% |
-| `LPOP`, pipeline of 16 | 692,042 req/s | 740,741 req/s | 93% |
-| `SET`, AOF with `appendfsync always` | 3,785 req/s | 4,363 req/s | 87% |
-| `SET` under `maxmemory 100mb`, `allkeys-lru` | 36,789 req/s | 73,768 req/s | 50% |
+| Command | This server | Redis 7.4 | Ratio | Ratio, pipeline of 16 |
+|---|---:|---:|---:|---:|
+| `SET` | 58,823 req/s | 84,269 req/s | 70% | 82% |
+| `GET` | 48,270 req/s | 82,417 req/s | 59% | 68% |
+| `INCR` | 56,022 req/s | 90,909 req/s | 62% | 62% |
+| `LPUSH` | 66,889 req/s | 89,153 req/s | 75% | 175% |
+| `HSET` | 54,995 req/s | 90,771 req/s | 61% | 84% |
+| `ZADD` | 47,318 req/s | 92,165 req/s | 51% | 66% |
 
-Without pipelining the data type commands reach 52–67% of Redis. A key also takes more memory here: about 242 bytes against 187 in the `maxmemory` run. [docs/BENCHMARK.md](docs/BENCHMARK.md) has every result, the scripts to reproduce them and an analysis (in Vietnamese).
+A CPU profile shows where the gap comes from: socket system calls and switching between goroutines, not the commands. For that reason the server runs Go code on at most 4 threads; set the `GOMAXPROCS` environment variable to change it. A key also takes more memory here: about 242 bytes against 187 in the `maxmemory` run. [docs/BENCHMARK.md](docs/BENCHMARK.md) has every result, the scripts to reproduce them and an analysis (in Vietnamese).
+
+To profile a running server, start it with `REDIS_GO_PPROF=127.0.0.1:6060` and use `go tool pprof http://127.0.0.1:6060/debug/pprof/profile`. The endpoint is off by default and has no authentication, so keep it on loopback.
 
 ## Tests
 
