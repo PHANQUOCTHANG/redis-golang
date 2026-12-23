@@ -45,7 +45,7 @@ docker compose up -d --build
 docker compose run --rm cli redis-cli -h redis-go -p 6380 ping
 ```
 
-The container listens on all interfaces without a password, so use it on a trusted machine only.
+The data is kept in a Docker volume, so it survives `docker compose down`; add `-v` to delete it. The servers have no password, so Compose opens their ports to your machine only. Set `requirepass` before opening them to a network.
 
 ## Configuration
 

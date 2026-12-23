@@ -2,22 +2,34 @@
 #   docker compose up -d --build
 #   docker compose run --rm cli redis-cli -h redis-go -p 6380 ping
 #   docker compose run --rm cli redis-benchmark -h redis-go -p 6380 -t ping -P 16 -q
+#
+# The servers have no password, so their ports are open to this machine only.
+# The data of redis-go is kept in a volume: "docker compose down -v" deletes it.
 services:
   redis-go:
     build: .
     ports:
-      - "6380:6380"
+      - "127.0.0.1:6380:6380"
+    volumes:
+      - redis-go-data:/data
 
   redis-ref:
     image: redis:7.4-alpine
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
 
   # One-off tools container: redis-cli and redis-benchmark.
   cli:
     image: redis:7.4-alpine
     profiles: ["tools"]
-    depends_on: [redis-go, redis-ref]
+    depends_on:
+      redis-go:
+        condition: service_healthy
+      redis-ref:
+        condition: service_started
     entrypoint: []
     volumes:
       - ./scripts:/scripts:ro
+
+volumes:
+  redis-go-data:

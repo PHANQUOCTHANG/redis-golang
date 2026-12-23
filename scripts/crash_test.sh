@@ -24,4 +24,4 @@ MSYS_NO_PATHCONV=1 exec docker run --rm \
 	-v "$src":/src -w /src \
 	-v redis-golang-gomod:/go/pkg/mod \
 	-e ITERATIONS="$ITERATIONS" -e FSYNC="$FSYNC" \
-	golang:1.27-alpine sh scripts/crash_test.sh
+	golang:1.27.5-alpine3.25 sh scripts/crash_test.sh

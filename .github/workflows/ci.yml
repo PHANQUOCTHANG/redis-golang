@@ -107,3 +107,29 @@ jobs:
 
       - name: crash test, appendfsync everysec (20 rounds)
         run: ITERATIONS=20 FSYNC=everysec sh scripts/crash_test.sh
+
+  docker:
+    # The image runs as a normal user, turns healthy, and keeps its data
+    # when the container is replaced.
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: build and start
+        run: docker compose up -d --build --wait redis-go
+
+      - name: not root
+        run: test "$(docker compose exec -T redis-go id -u)" != 0
+
+      - name: data survives a new container
+        run: |
+          cli() { docker compose run --rm -T cli redis-cli -h redis-go -p 6380 "$@"; }
+          cli set k survives
+          docker compose down
+          docker compose up -d --wait redis-go
+          test "$(cli get k)" = survives
+
+      - name: server log
+        if: failure()
+        run: docker compose logs redis-go
