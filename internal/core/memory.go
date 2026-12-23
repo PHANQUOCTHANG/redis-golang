@@ -52,11 +52,16 @@ func (s *Server) applyGoMemoryLimit() {
 	if !s.cfg.GoMemoryLimit || os.Getenv("GOMEMLIMIT") != "" {
 		return
 	}
-	limit := int64(math.MaxInt64) // the runtime's "no limit"
-	if m := s.cfg.MaxMemory; m > 0 {
-		limit = m + m/4 + goMemoryHeadroom
+	debug.SetMemoryLimit(goMemoryLimit(s.cfg.MaxMemory))
+}
+
+// goMemoryLimit is the runtime's limit for a maxmemory. Without one, or
+// when the sum does not fit in 64 bits, it is the runtime's "no limit".
+func goMemoryLimit(maxMemory int64) int64 {
+	if maxMemory <= 0 || maxMemory > (math.MaxInt64-goMemoryHeadroom)/5*4 {
+		return math.MaxInt64
 	}
-	debug.SetMemoryLimit(limit)
+	return maxMemory + maxMemory/4 + goMemoryHeadroom
 }
 
 const goMemoryHeadroom = 16 << 20

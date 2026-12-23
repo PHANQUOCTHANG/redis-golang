@@ -78,8 +78,8 @@ func configParams() []*configParam {
 		}},
 		{name: "masterauth", get: func(c *Config) string { return c.MasterAuth },
 			set: func(c *Config, v string) error { c.MasterAuth = v; return nil }, mutable: true},
-		memoryParam("repl-backlog-size", func(c *Config) *int64 { return &c.ReplBacklogSize }, true,
-			func(s *Server) { s.resizeBacklog() }),
+		withRange(memoryParam("repl-backlog-size", func(c *Config) *int64 { return &c.ReplBacklogSize }, true,
+			func(s *Server) { s.resizeBacklog() }), func(c *Config) int64 { return c.ReplBacklogSize }, 1, maxReplBacklogSize),
 		intParam("repl-timeout", func(c *Config) *int { return &c.ReplTimeout }, 1, math.MaxInt32, true),
 		intParam("repl-ping-replica-period", func(c *Config) *int { return &c.ReplPingPeriod }, 1, math.MaxInt32, true),
 
@@ -141,6 +141,28 @@ func configParams() []*configParam {
 		withApply(intParam("lfu-log-factor", func(c *Config) *int { return &c.LFULogFactor }, 0, 1<<31-1, true), memory),
 		withApply(intParam("lfu-decay-time", func(c *Config) *int { return &c.LFUDecayTime }, 0, 1<<31-1, true), memory),
 	}
+}
+
+// maxReplBacklogSize bounds repl-backlog-size. The backlog is allocated at
+// once, and Go cannot recover from an allocation the machine refuses: a
+// size mistyped in CONFIG SET would kill the server.
+const maxReplBacklogSize = 1 << 30
+
+// withRange refuses the values of p outside [lo, hi].
+func withRange(p *configParam, get func(*Config) int64, lo, hi int64) *configParam {
+	set := p.set
+	p.set = func(c *Config, v string) error {
+		next := *c
+		if err := set(&next, v); err != nil {
+			return err
+		}
+		if n := get(&next); n < lo || n > hi {
+			return fmt.Errorf("argument must be between %d and %d inclusive", lo, hi)
+		}
+		*c = next
+		return nil
+	}
+	return p
 }
 
 func withApply(p *configParam, apply func(*Server)) *configParam {
@@ -218,7 +240,7 @@ func parseReplicaOf(v string) (host string, port int, err error) {
 }
 
 // ParseMemory parses a size as redis.conf writes it: 1024, 1k (1000),
-// 1kb (1024), 64mb, 1gb, in any case.
+// 1kb (1024), 64mb, 1gb, in any case. A size beyond 64 bits is an error.
 func ParseMemory(v string) (int64, error) {
 	s := strings.ToLower(v)
 	mul := int64(1)
@@ -232,7 +254,7 @@ func ParseMemory(v string) (int64, error) {
 		}
 	}
 	n, err := strconv.ParseInt(s, 10, 64)
-	if err != nil || n < 0 {
+	if err != nil || n < 0 || n > math.MaxInt64/mul {
 		return 0, fmt.Errorf("invalid size %q", v)
 	}
 	return n * mul, nil
