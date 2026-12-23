@@ -198,7 +198,7 @@ func (c *Conn) SendStream(st *Stream) {
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
-		st.Body.Close()
+		_ = st.Body.Close()
 		return
 	}
 	c.stream = st
@@ -223,7 +223,7 @@ func (c *Conn) dropStream() {
 	c.stream = nil
 	c.mu.Unlock()
 	if st != nil {
-		st.Body.Close()
+		_ = st.Body.Close()
 	}
 }
 
@@ -274,7 +274,7 @@ func (c *Conn) writeLoop() {
 				c.stream = nil
 				c.mu.Unlock()
 				err := st.send(c.nc)
-				st.Body.Close()
+				_ = st.Body.Close()
 				if err != nil {
 					c.log.Debug("sending a snapshot failed", "id", c.id, "err", err)
 					c.Close()

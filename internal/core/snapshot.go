@@ -165,7 +165,7 @@ func (s *Server) startScheduledJobs() {
 	switch {
 	case s.rewriteScheduled:
 		s.rewriteScheduled = false
-		s.startRewrite()
+		_ = s.startRewrite() // logs its error
 	case s.ps.bgsaveScheduled:
 		s.ps.bgsaveScheduled = false
 		s.startBGSave()
@@ -229,7 +229,7 @@ func (r *rdbSource) step(s *Server, deadline time.Time) (bool, error) {
 		}
 		dec, err := rdb.NewDecoder(f)
 		if err != nil {
-			f.Close()
+			_ = f.Close()
 			return false, fmt.Errorf("%s: %w", r.path, err)
 		}
 		r.f, r.dec = f, dec
@@ -259,7 +259,7 @@ func (r *rdbSource) step(s *Server, deadline time.Time) (bool, error) {
 
 func (r *rdbSource) close() {
 	if r.f != nil {
-		r.f.Close()
+		_ = r.f.Close() // only read
 		r.f, r.dec = nil, nil
 	}
 	if r.temporary {

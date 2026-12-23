@@ -102,6 +102,6 @@ func (s *Server) checkAutoRewrite() {
 	}
 	if growth := (size - base) * 100 / base; growth >= int64(s.cfg.AutoAOFRewritePercentage) {
 		s.log.Info("starting automatic AOF rewrite", "growth_percent", growth, "size", size)
-		s.startRewrite()
+		_ = s.startRewrite() // logs its error
 	}
 }

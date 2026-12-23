@@ -1,0 +1,45 @@
+# golangci-lint run ./cmd/... ./internal/... ./test/...
+version: "2"
+
+linters:
+  default: standard
+  enable:
+    - bodyclose
+    - misspell
+    - unconvert
+  settings:
+    errcheck:
+      # Clean-up on a path that already failed or is finished. Closing an
+      # *os.File is not listed: after a write its error matters.
+      exclude-functions:
+        - os.Remove
+        - os.RemoveAll
+        - (net.Conn).Close
+        - (net.Listener).Close
+        # An expired or closed connection fails the next read or write.
+        - (net.Conn).SetReadDeadline
+        - (net.Conn).SetWriteDeadline
+    staticcheck:
+      checks:
+        - all
+        - -ST1000 # package comments
+        - -ST1003 # naming
+        - -ST1005 # many error strings are replies, word for word as Redis sends them
+        - -ST1016 # receiver names
+        - -ST1020 # comment forms
+        - -ST1021
+        - -ST1022
+        - -QF1001 # De Morgan: not always easier to read
+  exclusions:
+    rules:
+      # A test fails on what it checks, not on its clean-up.
+      - path: (_test\.go$|^test/)
+        linters: [errcheck]
+      # The commands Redis deprecated still have to work.
+      - path: ^test/integration/
+        linters: [staticcheck]
+        text: SA1019
+
+formatters:
+  enable:
+    - gofmt

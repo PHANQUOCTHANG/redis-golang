@@ -50,7 +50,7 @@ func (a *AOF) BeginRewrite() (RewriteStart, error) {
 	next := *a.m
 	next.Incrs = append(append([]File(nil), a.m.Incrs...), incr)
 	if err := writeManifest(a.cfg.Dir, a.cfg.Prefix, &next); err != nil {
-		f.Close()
+		_ = f.Close()
 		os.Remove(filepath.Join(a.cfg.Dir, incr.Name))
 		return RewriteStart{}, err
 	}
@@ -59,7 +59,7 @@ func (a *AOF) BeginRewrite() (RewriteStart, error) {
 	old := a.f
 	a.f = f
 	a.mu.Unlock()
-	old.Close()
+	_ = old.Close() // synced above
 	// A new file: its first command must select its database.
 	a.stream.ResetDB()
 	return RewriteStart{Base: a.m.nextBase(a.cfg.Prefix), IncrSeq: incr.Seq}, nil

@@ -67,7 +67,7 @@ func (s *Server) info(args [][]byte) string {
 type infoBuilder struct{ strings.Builder }
 
 func (b *infoBuilder) field(name string, v any) {
-	fmt.Fprintf(b, "%s:%v\r\n", name, v)
+	_, _ = fmt.Fprintf(b, "%s:%v\r\n", name, v)
 }
 
 func (s *Server) infoServer(b *infoBuilder) {
@@ -214,7 +214,7 @@ func (s *Server) infoKeyspace(b *infoBuilder) {
 		if d.Len() == 0 {
 			continue
 		}
-		fmt.Fprintf(b, "db%d:keys=%d,expires=%d,avg_ttl=0\r\n", i, d.Len(), d.ExpiresLen())
+		_, _ = fmt.Fprintf(b, "db%d:keys=%d,expires=%d,avg_ttl=0\r\n", i, d.Len(), d.ExpiresLen())
 	}
 }
 

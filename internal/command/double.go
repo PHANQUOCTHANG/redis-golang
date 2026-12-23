@@ -24,7 +24,7 @@ func cStrtod(s string) (f float64, rangeErr, ok bool) {
 	}
 	body := strings.TrimLeft(s, "+-")
 	hex := len(body) > 1 && body[0] == '0' && (body[1] == 'x' || body[1] == 'X')
-	if hex && strings.IndexAny(body, "pP") < 0 {
+	if hex && !strings.ContainsAny(body, "pP") {
 		s += "p0"
 	}
 	f, err := strconv.ParseFloat(s, 64)

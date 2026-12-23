@@ -3,7 +3,7 @@ package command
 // Server commands: COMMAND.
 
 func registerServer(r *Registry) {
-	meta := Flags(FlagLoading | FlagStale)
+	meta := FlagLoading | FlagStale
 	r.Register(&Command{
 		Name: "command", Arity: -1, Flags: meta,
 		Handler: func(c *Ctx, _ [][]byte) { commandInfo(c, r.All()) },

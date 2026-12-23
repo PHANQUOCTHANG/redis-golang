@@ -238,7 +238,7 @@ func (a *aofSource) truncated(s *Server) (bool, error) {
 
 func (a *aofSource) close() {
 	if a.rd != nil {
-		a.rd.Close()
+		_ = a.rd.Close() // only read
 		a.rd = nil
 	}
 }

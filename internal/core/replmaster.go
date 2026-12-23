@@ -138,7 +138,7 @@ func (s *Server) psyncCommand(c *command.Ctx, args [][]byte) {
 		c.Reply.Error("ERR this server is a replica: connect to its master instead")
 		return
 	}
-	if c.Client.Replica {
+	if c.Replica {
 		return
 	}
 	offset, ok := command.ParseInt(args[2])

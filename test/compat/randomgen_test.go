@@ -5,6 +5,7 @@ import (
 	"math/rand/v2"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // Random commands are described by templates:
@@ -199,7 +200,7 @@ func (s step) String() string {
 		b += " ~" + s.mode
 	}
 	for _, a := range s.args {
-		if a == "" || strings.ContainsAny(a, " \"\\\x00\r\n\xff") {
+		if a == "" || strings.ContainsAny(a, " \"\\\x00\r\n") || !utf8.ValidString(a) {
 			a = strconv.Quote(a)
 		}
 		b += " " + a
