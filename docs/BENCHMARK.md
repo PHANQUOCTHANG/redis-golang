@@ -8,7 +8,7 @@ Số liệu đo thật, ghi cả khi thua Redis. Mỗi mục ghi rõ máy, lện
 |---|---|
 | Máy | Laptop Intel Core Ultra 7 155U (14 luồng, nhân P + E), Windows 11 |
 | Docker | Docker Desktop 28.4 (VM Linux, 14 CPU, 8 GB RAM cho VM) |
-| Server Go | build bằng `golang:1.27-alpine`, `CGO_ENABLED=0`, chạy trong container |
+| Server Go | build bằng `golang:1.27-alpine` (mục v1.0.0: `golang:1.27.5-alpine3.25`), `CGO_ENABLED=0`, chạy trong container |
 | Redis tham chiếu | `redis:7.4-alpine`, cấu hình mặc định (không AOF/RDB nào ảnh hưởng: dữ liệu nhỏ, không có điều kiện `save` nào kích hoạt trong lúc đo) |
 | Client | `redis-benchmark` 7.4 trong container thứ ba, **cùng mạng Docker** với hai server |
 
@@ -224,3 +224,38 @@ Bản đầu tiên mất 762 ms và 2 triệu lần cấp phát cho 1M key (tạ
 - **Vẫn thua Redis khi không pipeline (51–75%).** Phần còn lại chủ yếu là syscall và việc chuyển goroutine: Redis đọc nhiều socket trong một lượt `epoll` trên một thread, còn Go cho mỗi kết nối hai goroutine. Muốn rút ngắn nữa phải tự viết event loop trên `epoll`, tức bỏ `net` của thư viện chuẩn.
 - **LPUSH_P16 cao hơn Redis** ở mọi lượt đo; Redis mã hoá list trong listpack nén còn bản Go chỉ thêm vào mảng, nên tốn ít CPU hơn nhưng nhiều bộ nhớ hơn. Đây là suy luận từ thiết kế, chưa profile Redis.
 - Các mục benchmark ở trên được đo trước tối ưu này và không đo lại.
+
+## v1.0.0: kiểm tra trước khi phát hành (23/12/2026)
+
+Chạy trên Linux (Docker), bằng Go 1.27.5 và mã của bản phát hành.
+
+### Thông lượng
+
+**Cách chạy:** `make bench-final`, tham số như mục F7.2, 5 vòng lấy **trung vị**. Bảng trong README lấy từ đây.
+
+| Test | Server Go | Redis 7.4 | Go / Redis | p99 (ms): Go / Redis |
+|---|---:|---:|---:|---|
+| SET | 58 083 | 78 226 | 74% | 1.391 / 1.127 |
+| GET | 48 979 | 69 124 | 71% | 1.759 / 1.343 |
+| INCR | 61 538 | 72 904 | 84% | 1.431 / 1.359 |
+| LPUSH | 66 152 | 72 376 | 91% | 1.167 / 1.303 |
+| HSET | 65 573 | 78 328 | 84% | 1.151 / 1.231 |
+| ZADD | 53 380 | 75 853 | 70% | 1.391 / 1.455 |
+| SET_P16 | 410 396 | 554 528 | 74% | 3.287 / 2.879 |
+| GET_P16 | 377 358 | 531 914 | 71% | 2.951 / 2.975 |
+| INCR_P16 | 376 884 | 601 202 | 63% | 3.415 / 2.711 |
+| LPUSH_P16 | 642 398 | 331 125 | 194% | 2.295 / 5.183 |
+| HSET_P16 | 436 046 | 473 933 | 92% | 3.255 / 3.479 |
+| ZADD_P16 | 144 648 | 257 953 | 56% | 9.863 / 6.359 |
+
+So với F7.2, đa số test có số tuyệt đối thấp hơn ở **cả hai** server, nên hai lượt chỉ so được bằng tỉ lệ. Tỉ lệ thay đổi theo cả hai chiều (GET 59% → 71%, ZADD_P16 66% → 56%), trong khoảng nhiễu 10–30% của máy này. Vì vậy không kết luận bản này nhanh hay chậm hơn bản trước.
+
+### Độ đúng và độ bền
+
+| Kiểm tra | Khối lượng | Kết quả |
+|---|---|---|
+| So sánh với Redis 7.4 | 200 chuỗi ngẫu nhiên × 3 000 lệnh (`COMPAT_SEED` 1000–1199) | 0 sai khác |
+| Crash test `always` | 100 lần kill -9, 7 681 lệnh đã ack | mất **0** |
+| Crash test `everysec` | 20 lần kill -9, 35 019 lệnh đã ack | mất **0** |
+| Unit + integration với `-race` | toàn bộ | qua |
+| Fuzz | 3 mục tiêu, mỗi mục tiêu 150 giây, tổng 9,0 triệu lần chạy | không lỗi |

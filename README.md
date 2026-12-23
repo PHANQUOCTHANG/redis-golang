@@ -133,12 +133,12 @@ Median of 5 rounds on one laptop, with both servers and `redis-benchmark` in Lin
 
 | Command | This server | Redis 7.4 | Ratio | Ratio, pipeline of 16 |
 |---|---:|---:|---:|---:|
-| `SET` | 58,823 req/s | 84,269 req/s | 70% | 82% |
-| `GET` | 48,270 req/s | 82,417 req/s | 59% | 68% |
-| `INCR` | 56,022 req/s | 90,909 req/s | 62% | 62% |
-| `LPUSH` | 66,889 req/s | 89,153 req/s | 75% | 175% |
-| `HSET` | 54,995 req/s | 90,771 req/s | 61% | 84% |
-| `ZADD` | 47,318 req/s | 92,165 req/s | 51% | 66% |
+| `SET` | 58,083 req/s | 78,226 req/s | 74% | 74% |
+| `GET` | 48,979 req/s | 69,124 req/s | 71% | 71% |
+| `INCR` | 61,538 req/s | 72,904 req/s | 84% | 63% |
+| `LPUSH` | 66,152 req/s | 72,376 req/s | 91% | 194% |
+| `HSET` | 65,573 req/s | 78,328 req/s | 84% | 92% |
+| `ZADD` | 53,380 req/s | 75,853 req/s | 70% | 56% |
 
 A CPU profile shows where the gap comes from: socket system calls and switching between goroutines, not the commands. For that reason the server runs Go code on at most 4 threads; set the `GOMAXPROCS` environment variable to change it. A key also takes more memory here: about 242 bytes against 187 in the `maxmemory` run. [docs/BENCHMARK.md](docs/BENCHMARK.md) has every result, the scripts to reproduce them and an analysis (in Vietnamese).
 
@@ -158,19 +158,31 @@ The crash test kills the server while clients write, restarts it and checks the 
 
 The compatibility test runs hand-written scripts, then 60,000 random commands of every group on two interleaved connections, and compares each reply and the whole dataset with Redis. On a difference it prints a shortened sequence that still fails. For a longer run, choose other seeds: `COMPAT_SEED=1000 COMPAT_SEEDS=200 make compat`.
 
-CI runs the race, compatibility, fuzz and crash tests on every pull request.
+CI runs the race, compatibility, fuzz and crash tests on every pull request, with `golangci-lint` and `govulncheck`. [CONTRIBUTING.md](CONTRIBUTING.md) describes the branches and the pull requests.
 
 ## Differences from Redis
 
-- **Not implemented:** Cluster, Sentinel, Lua scripts and functions, streams, bitmaps, HyperLogLog, geo commands, modules, ACL users (only `default` with `requirepass`), keyspace notifications, client-side caching, `SORT`, `COPY`, `MOVE`, `SWAPDB`.
+- **Not implemented:** Cluster, Sentinel, Lua scripts and functions, streams, bitmaps, HyperLogLog, geo commands, modules, ACL users (only `default` with `requirepass`), keyspace notifications, client-side caching.
+- **Missing commands on the supported types:**
+  - Keys: `COPY` `DUMP` `MOVE` `RESTORE` `SORT` `SWAPDB` `TOUCH`
+  - Strings: `GETSET` `LCS` `SUBSTR`
+  - Lists: `BLMPOP` `LMPOP`
+  - Hashes: `HRANDFIELD`, and the expiration of single fields (`HEXPIRE`, `HTTL`...)
+  - Sets: `SINTERCARD`
+  - Sorted sets: `BZMPOP` `BZPOPMAX` `BZPOPMIN` `ZDIFF` `ZDIFFSTORE` `ZINTER` `ZINTERCARD` `ZINTERSTORE` `ZMPOP` `ZRANDMEMBER` `ZUNION` `ZUNIONSTORE`
+  - Server: `LATENCY` `MONITOR` `TIME` `WAITAOF`
 - **Snapshot files are not interchangeable.** They use this project's own format, so neither server can load the other's, and a real Redis cannot replicate this server or the other way round.
 - **Replication is simpler.** A replica cannot have replicas of its own, `PUBLISH` does not reach replicas, a restarted replica always copies the whole dataset, and there is no automatic failover: `REPLICAOF NO ONE` promotes a replica by hand.
-- **Snapshots pause the server.** Go cannot `fork()`, so `BGSAVE` and `BGREWRITEAOF` first copy the keyspace in the executor. That took 244 ms for 1 million string keys. The file is then written in the background.
+- **Snapshots pause the server.** Go cannot `fork()`, so `BGSAVE` and `BGREWRITEAOF` first copy the keyspace in the executor. That took 244 ms for 1 million string keys. The file is then written in the background, except on a replica with the AOF on: after a full resynchronization it writes the new AOF base before it serves clients again.
 - **`used_memory` is an estimate of the dataset.** It was within 3% of the live Go heap when measured, but it leaves out client buffers and garbage not yet collected, so the process uses more than `maxmemory`: 130 MiB for a 100 MB limit in the benchmark.
 - **No compact encodings.** Small hashes, sets, lists and sorted sets use the full structures, and `OBJECT ENCODING` says so.
 - **Sorted set scores follow Redis' small encoding.** Once a sorted set has more than 128 members, or one longer than 64 bytes, Redis can keep a score of `-0` and prints 17 digits in `ZSCAN` (`0.10000000000000001`). Here `-0` is always stored as `0` and `ZSCAN` prints `0.1`.
 - **`LSET` with an index beyond 32 bits is out of range.** Redis truncates the index and may overwrite another element.
 - **`repl-backlog-size` is at most 1 GB.** The backlog is allocated at once, so a larger value is refused instead of risking the server.
-- **Normal clients have an output limit.** A client that leaves more than 256 MB of replies unread is disconnected by default; Redis sets no limit. Before `AUTH` the limit is 1 MB.
+- **Normal clients have an output limit.** A client that leaves more than 256 MB of replies unread is disconnected by default; Redis sets no limit. Before `AUTH` the limit is 1 MB. The limit is checked once a command is done, so a single command with a huge reply can go far past it: `SRANDMEMBER s -60000000` took 1.3 GB before the client was cut off.
 - **`client-query-buffer-limit` counts waiting commands only**: those sent while the client is blocked, or queued in `MULTI`. Redis also applies it to a single large command.
 - **`COMMAND DOCS` is empty**, and there is no `CONFIG REWRITE`.
+
+## License
+
+[MIT](LICENSE)
