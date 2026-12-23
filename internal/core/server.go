@@ -37,6 +37,10 @@ type Config struct {
 	// messages is disconnected instead of making the server hold them.
 	OutputLimitNormal network.OutputLimit
 	OutputLimitPubSub network.OutputLimit
+	// QueryBufferLimit bounds the commands kept for a client that cannot
+	// run them yet: those sent while it is blocked, and those queued in
+	// MULTI (client-query-buffer-limit). Past it the client is disconnected.
+	QueryBufferLimit int64
 	// OutputLimitReplica bounds the stream waiting for a slow replica.
 	OutputLimitReplica network.OutputLimit
 	// Databases is the number of numbered databases (SELECT 0..n-1).
@@ -144,6 +148,8 @@ func DefaultConfig() Config {
 		OutputLimitPubSub: network.OutputLimit{Class: "pubsub", Hard: 32 << 20, Soft: 8 << 20, SoftFor: 60 * time.Second},
 		// Redis' default: slave 256mb 64mb 60.
 		OutputLimitReplica: network.OutputLimit{Class: "slave", Hard: 256 << 20, Soft: 64 << 20, SoftFor: 60 * time.Second},
+
+		QueryBufferLimit: 1 << 30, // Redis' default
 
 		ReplBacklogSize: 1 << 20,
 		ReplTimeout:     60,
@@ -520,6 +526,10 @@ func (s *Server) runCommands(c *command.Client, cmds [][][]byte, protoErr error)
 		if b := s.blocking.clients[c]; b != nil {
 			b.deferred = append(b.deferred, cmds[i:]...)
 			b.deferredErr = protoErr
+			for _, args := range cmds[i:] {
+				b.deferredMem += commandMem(args)
+			}
+			s.checkQueryBuffer(c, b.deferredMem)
 			return
 		}
 		s.call(c, args)

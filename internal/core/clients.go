@@ -94,6 +94,32 @@ func (s *Server) killClient(c *command.Client) {
 	conn.Close()
 }
 
+// commandMem is about what a parsed command takes in memory: its bytes and
+// one slice header per argument, plus its own. The headers matter: they
+// outweigh the bytes of short commands.
+func commandMem(args [][]byte) int64 {
+	const sliceHeader = 24
+	n := int64(sliceHeader * (len(args) + 1))
+	for _, a := range args {
+		n += int64(len(a))
+	}
+	return n
+}
+
+// checkQueryBuffer disconnects c if the commands kept for it, because it
+// is blocked or in MULTI, take more than client-query-buffer-limit. None
+// of them runs.
+func (s *Server) checkQueryBuffer(c *command.Client, mem int64) {
+	if mem <= s.cfg.QueryBufferLimit {
+		return
+	}
+	s.stats.queryLimit++
+	s.log.Warn("closing client: query buffer limit reached",
+		"id", c.ID, "addr", c.Addr, "waiting", mem, "limit", s.cfg.QueryBufferLimit)
+	c.CloseAfterReply = true // stops the batch being run
+	s.killClient(c)
+}
+
 // closeIdleClients disconnects the clients idle for more than timeout
 // seconds. Blocked clients wait for their own timeout, and subscribers are
 // expected to be idle, so neither is closed, as in Redis.
@@ -357,7 +383,8 @@ func (s *Server) localAddr(c *command.Client) string {
 }
 
 // writeClientInfo writes one CLIENT LIST line, with Redis 7.4's fields in
-// its order. Buffers this server does not have (the query buffer) read 0.
+// its order. qbuf is the commands waiting behind a blocking one: there is no
+// other query buffer here.
 func (s *Server) writeClientInfo(b *strings.Builder, c *command.Client, now int64) {
 	conn := s.connOf[c]
 	fd, omem, events := int64(-1), 0, "r"
@@ -375,6 +402,11 @@ func (s *Server) writeClientInfo(b *strings.Builder, c *command.Client, now int6
 				multiMem += len(a)
 			}
 		}
+	}
+	blocked := s.blocking.clients[c]
+	var qbuf int64
+	if blocked != nil {
+		qbuf = blocked.deferredMem
 	}
 	cmd := c.LastCmd
 	if cmd == "" {
@@ -396,14 +428,14 @@ func (s *Server) writeClientInfo(b *strings.Builder, c *command.Client, now int6
 	field("name", c.Name)
 	num("age", (now-c.Created)/1000)
 	num("idle", (now-c.LastActive)/1000)
-	field("flags", clientFlags(c, s.blocking.clients[c] != nil))
+	field("flags", clientFlags(c, blocked != nil))
 	num("db", int64(c.DB))
 	num("sub", int64(c.Sub.Channels.Len()))
 	num("psub", int64(c.Sub.Patterns.Len()))
 	num("ssub", 0)
 	num("multi", int64(multi))
 	num("watch", int64(len(c.Watch.Keys)))
-	num("qbuf", 0)
+	num("qbuf", qbuf)
 	num("qbuf-free", 0)
 	num("argv-mem", 0)
 	num("multi-mem", int64(multiMem))
@@ -412,7 +444,7 @@ func (s *Server) writeClientInfo(b *strings.Builder, c *command.Client, now int6
 	num("obl", 0)
 	num("oll", 0)
 	num("omem", int64(omem))
-	num("tot-mem", int64(omem+multiMem+c.Reply.Len()))
+	num("tot-mem", qbuf+int64(omem+multiMem+c.Reply.Len()))
 	field("events", events)
 	field("cmd", cmd)
 	field("user", "default")

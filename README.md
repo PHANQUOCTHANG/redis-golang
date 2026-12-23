@@ -70,7 +70,7 @@ Only the directives below are known. Any other one stops the server at startup, 
 | Group | Directives |
 |---|---|
 | Server | `bind`, `port`, `databases`, `hz`, `loglevel`, `dir` |
-| Clients | `requirepass`\*, `maxclients`\*, `timeout`\*, `client-output-buffer-limit` |
+| Clients | `requirepass`\*, `maxclients`\*, `timeout`\*, `client-query-buffer-limit`\*, `client-output-buffer-limit` |
 | Memory | `maxmemory`\*, `maxmemory-policy`\*, `maxmemory-samples`\*, `lfu-log-factor`\*, `lfu-decay-time`\* |
 | AOF | `appendonly`, `appendfsync`, `appendfilename`, `appenddirname`, `aof-load-truncated`, `auto-aof-rewrite-percentage`\*, `auto-aof-rewrite-min-size`\* |
 | Replication | `replicaof`, `masterauth`\*, `repl-backlog-size`\*, `repl-timeout`\*, `repl-ping-replica-period`\* |
@@ -172,4 +172,5 @@ CI runs the race, compatibility, fuzz and crash tests on every pull request.
 - **`LSET` with an index beyond 32 bits is out of range.** Redis truncates the index and may overwrite another element.
 - **`repl-backlog-size` is at most 1 GB.** The backlog is allocated at once, so a larger value is refused instead of risking the server.
 - **Normal clients have an output limit.** A client that leaves more than 256 MB of replies unread is disconnected by default; Redis sets no limit. Before `AUTH` the limit is 1 MB.
+- **`client-query-buffer-limit` counts waiting commands only**: those sent while the client is blocked, or queued in `MULTI`. Redis also applies it to a single large command.
 - **`COMMAND DOCS` is empty**, and there is no `CONFIG REWRITE`.

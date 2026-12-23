@@ -77,6 +77,8 @@ func (s *Server) queues(c *command.Client, cmd *command.Command) bool {
 func (s *Server) queue(c *command.Client, cmd *command.Command, args [][]byte) {
 	c.Tx.Queue = append(c.Tx.Queue, command.Queued{Cmd: cmd, Args: args})
 	c.Tx.Flags |= cmd.Flags
+	c.Tx.Mem += commandMem(args)
+	s.checkQueryBuffer(c, c.Tx.Mem)
 	c.Reply.SimpleString("QUEUED")
 }
 

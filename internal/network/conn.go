@@ -317,6 +317,11 @@ func (c *Conn) writeLoop() {
 // maxSpareBuffer: a buffer that grew for one huge reply is not kept around.
 const maxSpareBuffer = 64 << 10
 
+// maxBatchBytes ends a batch early. A batch waits in the reader goroutine
+// until it is complete, out of sight of the executor and its limits, so
+// counting commands is not enough: 1024 of them could hold 1 GB.
+const maxBatchBytes = 256 << 10
+
 // readLoop parses commands and forwards them in batches. Everything already
 // sitting in the read buffer (a pipeline) goes to the executor as one event,
 // so the channel hop is paid once per batch rather than once per command.
@@ -362,18 +367,28 @@ func (c *Conn) readLoop(events chan<- Event, done <-chan struct{}, maxBatch int)
 			return
 		}
 		batch = [][][]byte{cmd}
-		for r.Buffered() > 0 && len(batch) < maxBatch {
+		size := argBytes(cmd)
+		for r.Buffered() > 0 && len(batch) < maxBatch && size < maxBatchBytes {
 			cmd, err = r.ReadCommand()
 			if err != nil {
 				c.readFailed(err, batch, send)
 				return
 			}
 			batch = append(batch, cmd)
+			size += argBytes(cmd)
 		}
 		if !send(Event{Kind: EventCommands, Conn: c, Commands: batch}) {
 			return
 		}
 	}
+}
+
+func argBytes(cmd [][]byte) int {
+	n := 0
+	for _, a := range cmd {
+		n += len(a)
+	}
+	return n
 }
 
 // readFailed delivers the commands parsed before the error. A protocol error
