@@ -16,6 +16,10 @@ const (
 	DefaultMaxArrayLen = math.MaxInt32
 	// MaxInlineLen is the longest inline command or header line accepted (PROTO_INLINE_MAX_SIZE).
 	MaxInlineLen = 64 << 10
+	// A command longer than this needs an authenticated client, as in Redis
+	// (see Reader.Restricted).
+	MaxUnauthArrayLen = 10
+	MaxUnauthBulkLen  = 16 << 10
 	// MaxDepth bounds nesting when reading generic values, so hostile input cannot exhaust the stack.
 	MaxDepth = 64
 
@@ -47,6 +51,11 @@ type Reader struct {
 	br          *bufio.Reader
 	MaxBulkLen  int64
 	MaxArrayLen int64
+	// Restricted, if set, reports whether the peer still has to
+	// authenticate. ReadCommand asks only when a command goes over
+	// MaxUnauthArrayLen or MaxUnauthBulkLen, before reading or allocating
+	// what was announced, and refuses the command if it returns true.
+	Restricted func() bool
 }
 
 func NewReader(r io.Reader) *Reader {
@@ -98,6 +107,9 @@ func (r *Reader) readMultibulk() ([][]byte, error) {
 	if !ok || n > r.MaxArrayLen {
 		return nil, protoErr("invalid multibulk length")
 	}
+	if n > MaxUnauthArrayLen && r.Restricted != nil && r.Restricted() {
+		return nil, protoErr("unauthenticated multibulk length")
+	}
 	if n <= 0 {
 		return nil, nil
 	}
@@ -117,6 +129,9 @@ func (r *Reader) readMultibulk() ([][]byte, error) {
 		size, ok := parseInt(line[1:])
 		if !ok || size < 0 || size > r.MaxBulkLen {
 			return nil, protoErr("invalid bulk length")
+		}
+		if size > MaxUnauthBulkLen && r.Restricted != nil && r.Restricted() {
+			return nil, protoErr("unauthenticated bulk length")
 		}
 		arg, err := r.readBulkBody(size)
 		if err != nil {

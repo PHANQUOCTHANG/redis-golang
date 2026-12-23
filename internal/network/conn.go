@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -25,6 +26,8 @@ type Conn struct {
 	nc  net.Conn
 	fd  int64
 	log *slog.Logger
+	// authenticated is set by the executor and read by the reader goroutine.
+	authenticated atomic.Bool
 
 	mu         sync.Mutex
 	limit      OutputLimit
@@ -57,6 +60,14 @@ func (c *Conn) LocalAddr() net.Addr { return c.nc.LocalAddr() }
 // FD is the socket's file descriptor (a SOCKET handle on Windows), or -1
 // if it is not known. CLIENT LIST reports it.
 func (c *Conn) FD() int64 { return c.fd }
+
+// SetAuthenticated tells the reader goroutine whether the client may send
+// commands of any size. A new connection is not authenticated.
+func (c *Conn) SetAuthenticated(ok bool) {
+	if c.authenticated.Load() != ok {
+		c.authenticated.Store(ok)
+	}
+}
 
 // Queued is the number of reply bytes not sent yet (CLIENT LIST omem).
 func (c *Conn) Queued() int {
@@ -324,13 +335,33 @@ func (c *Conn) readLoop(events chan<- Event, done <-chan struct{}, maxBatch int)
 	defer send(Event{Kind: EventClose, Conn: c})
 
 	r := resp.NewReader(c.nc)
+	var batch [][][]byte
+	// The reader runs ahead of the executor: an AUTH parsed just before a
+	// large command may not have run yet. So before refusing the command,
+	// hand over what was parsed and wait until the executor has run it.
+	r.Restricted = func() bool {
+		if c.authenticated.Load() {
+			return false
+		}
+		handled := make(chan struct{})
+		if !send(Event{Kind: EventCommands, Conn: c, Commands: batch, Done: handled}) {
+			return true
+		}
+		batch = nil
+		select {
+		case <-handled:
+		case <-done:
+		}
+		return !c.authenticated.Load()
+	}
 	for {
+		batch = nil
 		cmd, err := r.ReadCommand()
 		if err != nil {
 			c.readFailed(err, nil, send)
 			return
 		}
-		batch := [][][]byte{cmd}
+		batch = [][][]byte{cmd}
 		for r.Buffered() > 0 && len(batch) < maxBatch {
 			cmd, err = r.ReadCommand()
 			if err != nil {

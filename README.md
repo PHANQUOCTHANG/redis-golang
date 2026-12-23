@@ -170,5 +170,5 @@ CI runs the race, compatibility, fuzz and crash tests on every pull request.
 - **Sorted set scores follow Redis' small encoding.** Once a sorted set has more than 128 members, or one longer than 64 bytes, Redis can keep a score of `-0` and prints 17 digits in `ZSCAN` (`0.10000000000000001`). Here `-0` is always stored as `0` and `ZSCAN` prints `0.1`.
 - **`LSET` with an index beyond 32 bits is out of range.** Redis truncates the index and may overwrite another element.
 - **`repl-backlog-size` is at most 1 GB.** The backlog is allocated at once, so a larger value is refused instead of risking the server.
-- **Normal clients have an output limit.** A client that leaves more than 256 MB of replies unread is disconnected by default; Redis sets no limit.
+- **Normal clients have an output limit.** A client that leaves more than 256 MB of replies unread is disconnected by default; Redis sets no limit. Before `AUTH` the limit is 1 MB.
 - **`COMMAND DOCS` is empty**, and there is no `CONFIG REWRITE`.
